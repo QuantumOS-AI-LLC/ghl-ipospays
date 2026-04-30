@@ -1,0 +1,37 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model MerchantIntegration {
+  id                  String   @id @default(uuid())
+  ghlLocationId       String   @unique
+  ghlAccessToken      String?
+  ghlRefreshToken     String?
+  iposTpn             String?
+  iposApiKey          String?
+  iposSecretKey       String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  
+  transactions        Transaction[]
+}
+
+model Transaction {
+  id                  String   @id @default(uuid())
+  merchantId          String
+  merchant            MerchantIntegration @relation(fields: [merchantId], references: [id])
+  ghlInvoiceId        String?
+  ghlTransactionId    String?
+  iposPaymentTokenId  String?
+  iposRrn             String? 
+  amount              Int      
+  currency            String   @default("USD")
+  status              String   @default("PENDING") 
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
