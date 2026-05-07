@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const code = searchParams.get('code');
+  const url = new URL(request.url);
+  const { code, locationId } = Object.fromEntries(url.searchParams.entries());
+  console.log('Incoming GHL OAuth Callback:', { code: code?.substring(0, 5) + '...', locationId });
   
   if (!code) {
     return NextResponse.json({ error: 'Missing authorization code' }, { status: 400 });
@@ -31,9 +32,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Failed to exchange token' }, { status: 500 });
     }
 
-    const { access_token, refresh_token, locationId } = data;
+    const { access_token, refresh_token, locationId: ghlLocationId } = data;
 
-    // Save or update in DB
+    // 1. Save or update in DB
     await prisma.merchantIntegration.upsert({
       where: { ghlLocationId: locationId },
       update: {
@@ -46,6 +47,36 @@ export async function GET(request: Request) {
         ghlRefreshToken: refresh_token,
       },
     });
+
+    // 2. CREATE PUBLIC PROVIDER CONFIG
+    // This registers your provider and makes it appear in Payments > Integrations
+    console.log(`Registering public provider config for location: ${locationId}...`);
+    
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://your-domain.com';
+    
+    const configResponse = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/provider?locationId=${locationId}`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${access_token}`,
+        'Version': '2023-02-21',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: "iPOSpays",
+        description: "Secure one-time payments via iPOSpays Hosted Payment Page",
+        paymentsUrl: `${appUrl}/checkout`,
+        queryUrl: `${appUrl}/api/payments/query`,
+        imageUrl: `${appUrl}/logo.png`,
+        supportsSubscriptionSchedule: true
+      }),
+    });
+
+    const configData = await configResponse.json();
+    if (!configResponse.ok) {
+      console.error('Failed to create public provider config:', configData);
+    } else {
+      console.log('✅ Public provider config registered successfully!');
+    }
 
     // Redirect to the settings page
     return NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/settings?locationId=${locationId}`);

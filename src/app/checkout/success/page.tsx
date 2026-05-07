@@ -1,0 +1,99 @@
+'use client';
+
+import { useEffect, useState, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+
+function SuccessContent() {
+  const searchParams = useSearchParams();
+  const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
+  const [message, setMessage] = useState('Verifying your payment...');
+
+  useEffect(() => {
+    // iPOSpays HPP redirect usually includes parameters in the URL
+    const responseCode = searchParams.get('responseCode');
+    const responseMessage = searchParams.get('responseMessage');
+    const transactionId = searchParams.get('transactionId'); // iPOSpays ID
+    const txRefId = searchParams.get('txId') || searchParams.get('transactionReferenceId');
+
+    console.log('HPP Callback Params:', Object.fromEntries(searchParams.entries()));
+
+    if (responseCode === '200' || responseMessage?.toLowerCase() === 'successful') {
+      setStatus('success');
+      setMessage('Payment successful!');
+      
+      // Notify GHL parent window
+      if (window.parent) {
+        const msg = JSON.stringify({
+          type: 'custom_provider_payment_completed',
+          status: 'success',
+          chargeId: transactionId || txRefId || 'unknown'
+        });
+        window.parent.postMessage(msg, '*');
+      }
+    } else {
+      setStatus('error');
+      setMessage(responseMessage || 'Payment was not successful.');
+      
+      // Optionally notify GHL of error
+      if (window.parent) {
+        const msg = JSON.stringify({
+          type: 'custom_provider_payment_completed',
+          status: 'error',
+          error: {
+            description: responseMessage || 'Payment failed'
+          }
+        });
+        window.parent.postMessage(msg, '*');
+      }
+    }
+  }, [searchParams]);
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 font-sans">
+      <div className="bg-white rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-10 max-w-md w-full border border-slate-100 text-center">
+        {status === 'loading' && (
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
+        )}
+        
+        {status === 'success' && (
+          <div className="space-y-4">
+            <div className="inline-flex items-center justify-center w-16 h-16 bg-green-50 rounded-full text-green-500 mb-2">
+              <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path>
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-slate-800">Payment Confirmed</h2>
+            <p className="text-slate-500">{message}</p>
+            <p className="text-sm text-slate-400">You can now close this window if it doesn't close automatically.</p>
+          </div>
+        )}
+
+        {status === 'error' && (
+          <div className="space-y-4">
+            <div className="inline-flex items-center justify-center w-16 h-16 bg-red-50 rounded-full text-red-500 mb-2">
+              <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path>
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-slate-800">Payment Failed</h2>
+            <p className="text-slate-500">{message}</p>
+            <button 
+              onClick={() => window.history.back()}
+              className="w-full bg-slate-800 text-white font-bold py-3 rounded-xl hover:bg-slate-900 transition-all"
+            >
+              Go Back
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function SuccessPage() {
+  return (
+    <Suspense fallback={<div className="flex h-screen items-center justify-center bg-slate-50"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div></div>}>
+       <SuccessContent />
+    </Suspense>
+  )
+}

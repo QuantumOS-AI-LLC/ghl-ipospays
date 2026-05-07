@@ -3,22 +3,60 @@ import prisma from '@/lib/db';
 
 export async function POST(request: Request) {
   try {
-    const { locationId, tpn, apiKey, secretKey } = await request.json();
+    const body = await request.json();
+    const { locationId, tpn, authToken } = body;
 
-    if (!locationId || !tpn || !apiKey || !secretKey) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    if (!locationId) {
+      return NextResponse.json({ error: 'Location ID is required' }, { status: 400 });
     }
 
-    const updated = await prisma.merchantIntegration.update({
+    // 1. Update DB
+    const merchant = await prisma.merchantIntegration.upsert({
       where: { ghlLocationId: locationId },
-      data: {
+      update: {
         iposTpn: tpn,
-        iposApiKey: apiKey,
-        iposSecretKey: secretKey,
+        iposAuthToken: authToken,
+      },
+      create: {
+        ghlLocationId: locationId,
+        iposTpn: tpn,
+        iposAuthToken: authToken,
       },
     });
 
-    return NextResponse.json({ success: true, merchant: updated });
+    // 2. FINAL STEP: Tell GHL that the provider is now CONNECTED and configured
+    // We use the iPOSpays TPN as the publishableKey for simplicity in this test
+    console.log(`Connecting config for location: ${locationId}...`);
+    const connectResponse = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/connect?locationId=${locationId}`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${merchant.ghlAccessToken}`,
+        'Version': '2021-07-28',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        live: {
+          apiKey: "internal-secret-key",
+          publishableKey: tpn
+        },
+        test: {
+          apiKey: "internal-secret-key",
+          publishableKey: tpn
+        }
+      }),
+    });
+
+    const connectData = await connectResponse.json();
+    if (!connectResponse.ok) {
+      console.error('Failed to connect config in GHL:', connectData);
+      return NextResponse.json({ 
+        error: 'Saved in DB, but failed to notify HighLevel. Check permissions.',
+        details: connectData 
+      }, { status: 500 });
+    }
+
+    console.log('✅ GHL Connect Config successful!');
+    return NextResponse.json({ success: true, merchant });
   } catch (error) {
     console.error('Save Settings Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -30,18 +68,17 @@ export async function GET(request: Request) {
   const locationId = searchParams.get('locationId');
 
   if (!locationId) {
-    return NextResponse.json({ error: 'Missing locationId' }, { status: 400 });
+    return NextResponse.json({ error: 'Location ID is required' }, { status: 400 });
   }
 
   try {
     const merchant = await prisma.merchantIntegration.findUnique({
       where: { ghlLocationId: locationId },
-      select: { iposTpn: true, iposApiKey: true, iposSecretKey: true },
+      select: { iposTpn: true, iposAuthToken: true },
     });
 
     return NextResponse.json({ merchant });
   } catch (error) {
-    console.error('Get Settings Error:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch settings' }, { status: 500 });
   }
 }

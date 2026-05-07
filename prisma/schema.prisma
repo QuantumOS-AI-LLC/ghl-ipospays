@@ -15,6 +15,7 @@ model MerchantIntegration {
   iposTpn             String?
   iposApiKey          String?
   iposSecretKey       String?
+  iposAuthToken       String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   
@@ -29,7 +30,7 @@ model Transaction {
   ghlTransactionId    String?
   iposPaymentTokenId  String?
   iposRrn             String? 
-  amount              Int      
+  amount              Float      
   currency            String   @default("USD")
   status              String   @default("PENDING") 
   createdAt           DateTime @default(now())

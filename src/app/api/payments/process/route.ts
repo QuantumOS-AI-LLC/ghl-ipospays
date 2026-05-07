@@ -1,39 +1,49 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import ipospays from '@/lib/ipospays';
 
 export async function POST(request: Request) {
   try {
-    const { txId } = await request.json();
+    const { txId, cardData } = await request.json();
 
     const tx = await prisma.transaction.findUnique({
       where: { id: txId },
       include: { merchant: true }
     });
 
-    if (!tx) {
-      return NextResponse.json({ error: 'Transaction not found' }, { status: 404 });
+    if (!tx || !tx.merchant) {
+      return NextResponse.json({ error: 'Transaction or merchant configuration not found' }, { status: 404 });
     }
 
-    // --- iPOSpays API Integration Simulation ---
-    // Here we would call the iPOSpays API using tx.merchant.iposApiKey, etc.
-    // POST https://payment.ipospays.tech/api/v3/iposTransact
-    // with { tpn: tx.merchant.iposTpn, amount: tx.amount, ... }
-    
-    // For demonstration, we simulate a successful call to iPOSpays:
-    const isSuccess = true;
+    if (!tx.merchant.iposTpn) {
+      return NextResponse.json({ error: 'Merchant TPN not configured' }, { status: 400 });
+    }
 
-    if (isSuccess) {
+    // 2. Process Sale via iPOSpays
+    const response = await ipospays.processSale({
+      merchantId: tx.merchant.iposApiKey || '', // The GUID
+      tpn: tx.merchant.iposTpn || '', // The TPN
+      amount: tx.amount,
+      txRefId: tx.id,
+      cardData: {
+        number: cardData.number,
+        expiry: cardData.expiry,
+        cvv: cardData.cvv,
+      }
+    });
+
+    console.log('iPOSpays API Response:', JSON.stringify(response, null, 2));
+
+    if (response.status === 'OK' || response.status === '0' || response.status === 'SUCCESS') {
       await prisma.transaction.update({
         where: { id: txId },
         data: {
           status: 'SUCCESS',
-          iposRrn: 'MOCK_RRN_12345',
+          iposRrn: response.rrn || 'N/A',
         }
       });
 
-      // --- GoHighLevel API Callback Simulation ---
-      // We should notify GHL that payment succeeded via their API
-      // POST https://services.leadconnectorhq.com/payments/custom-provider/transactions/...
+      // TODO: GHL Server-side Callbacks if needed
 
       return NextResponse.json({ success: true, redirectUrl: '/success' });
     } else {
@@ -41,7 +51,10 @@ export async function POST(request: Request) {
          where: { id: txId },
          data: { status: 'FAILED' }
       });
-      return NextResponse.json({ error: 'Payment declined by gateway' }, { status: 400 });
+      return NextResponse.json({ 
+        error: response.errorMsg || 'Payment declined by gateway',
+        status: response.status 
+      }, { status: 400 });
     }
 
   } catch (error) {
