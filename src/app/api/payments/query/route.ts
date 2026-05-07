@@ -66,7 +66,7 @@ async function handleVerify(ghlTransactionId: string) {
       await ghlService.sendWebhook({
         event: 'payment.captured',
         chargeId: hppResp.transactionId || hppResp.rrn || tx.id,
-        ghlTransactionId: tx.ghlTransactionId,
+        ghlTransactionId: ghlTransactionId,
         locationId: tx.merchant.ghlLocationId,
         apiKey: "internal-secret-key", // Should match what was sent in connect-config
         chargeSnapshot: {

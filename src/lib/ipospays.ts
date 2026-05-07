@@ -14,6 +14,8 @@ class IposPaysService {
   private directToken: string;
   private baseUrl: string;
   private authUrl: string;
+  private hppBaseUrl: string;
+  private hppQueryUrl: string;
   private cachedToken: string | null = null;
   private tokenExpiry: number | null = null;
 
@@ -62,7 +64,7 @@ class IposPaysService {
       this.cachedToken = data.token;
       this.tokenExpiry = Date.now() + 23 * 60 * 60 * 1000;
 
-      return this.cachedToken;
+      return this.cachedToken as string;
     } catch (error) {
       console.error('iPOSpays Auth Error:', error);
       throw error;
