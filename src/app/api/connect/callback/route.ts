@@ -34,15 +34,20 @@ export async function GET(request: Request) {
 
     const { access_token, refresh_token, locationId: ghlLocationId } = data;
 
+    if (!ghlLocationId) {
+      console.error('No locationId returned in token exchange:', data);
+      return NextResponse.json({ error: 'Failed to retrieve location from token' }, { status: 500 });
+    }
+
     // 1. Save or update in DB
     await prisma.merchantIntegration.upsert({
-      where: { ghlLocationId: locationId },
+      where: { ghlLocationId: ghlLocationId },
       update: {
         ghlAccessToken: access_token,
         ghlRefreshToken: refresh_token,
       },
       create: {
-        ghlLocationId: locationId,
+        ghlLocationId: ghlLocationId,
         ghlAccessToken: access_token,
         ghlRefreshToken: refresh_token,
       },
@@ -50,11 +55,11 @@ export async function GET(request: Request) {
 
     // 2. CREATE PUBLIC PROVIDER CONFIG
     // This registers your provider and makes it appear in Payments > Integrations
-    console.log(`Registering public provider config for location: ${locationId}...`);
+    console.log(`Registering public provider config for location: ${ghlLocationId}...`);
     
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://your-domain.com';
     
-    const configResponse = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/provider?locationId=${locationId}`, {
+    const configResponse = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/provider?locationId=${ghlLocationId}`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${access_token}`,
@@ -79,7 +84,7 @@ export async function GET(request: Request) {
     }
 
     // Redirect to the settings page
-    return NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/settings?locationId=${locationId}`);
+    return NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/settings?locationId=${ghlLocationId}`);
 
   } catch (error) {
     console.error('OAuth Callback Error:', error);
