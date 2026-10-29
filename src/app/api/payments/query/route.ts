@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
+import { findTransactionByIposRef } from '@/lib/transactions';
 
 export async function POST(request: Request) {
   try {
@@ -8,7 +9,7 @@ export async function POST(request: Request) {
     const { type, transactionId } = body;
 
     if (type === 'verify') {
-      return await handleVerify(transactionId);
+      return await handleVerify(transactionId, body.chargeId);
     }
 
     if (type === 'refund') {
@@ -25,14 +26,33 @@ export async function POST(request: Request) {
   }
 }
 
-async function handleVerify(ghlTransactionId: string) {
-  const tx = await prisma.transaction.findFirst({
-    where: { ghlTransactionId },
-    include: { merchant: true }
-  });
+async function handleVerify(ghlTransactionId: string, chargeId?: string) {
+  let tx = ghlTransactionId
+    ? await prisma.transaction.findFirst({
+        where: { ghlTransactionId },
+        include: { merchant: true }
+      })
+    : null;
+
+  // Transactions started without a GHL transaction ID are found via the chargeId our
+  // iframe reported (our iPOSpays reference); link them to GHL's ID now.
+  if (!tx && chargeId) {
+    tx = await findTransactionByIposRef(chargeId);
+    if (tx && !tx.ghlTransactionId && ghlTransactionId) {
+      tx = await prisma.transaction.update({
+        where: { id: tx.id },
+        data: { ghlTransactionId },
+        include: { merchant: true }
+      });
+    }
+  }
 
   if (!tx) {
     return NextResponse.json({ success: false, message: 'Transaction not found' });
+  }
+
+  if (tx.status === 'FAILED') {
+    return NextResponse.json({ failed: true });
   }
 
   // If already marked success in our DB, return success immediately

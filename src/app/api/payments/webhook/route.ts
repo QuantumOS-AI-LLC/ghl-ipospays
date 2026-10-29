@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ghlService from '@/lib/ghl';
+import { findTransactionByIposRef } from '@/lib/transactions';
 
 export async function POST(request: Request) {
   try {
@@ -12,31 +13,31 @@ export async function POST(request: Request) {
     const rawTxId = data.merchantAuthentication?.transactionReferenceId ?? data.transactionReferenceId;
     const rrn = data.transactionResponse?.rrn ?? data.rrn;
     const iposTxId = data.transactionResponse?.transactionId ?? data.transactionId;
-    
+
     if (!rawTxId) {
       return NextResponse.json({ error: 'Missing transactionReferenceId' }, { status: 400 });
     }
 
     const isSuccess = responseCode === 200 || responseCode === '200';
 
-    // Find the transaction by matching the sanitized ID
-    const transactions = await prisma.transaction.findMany({
-      where: { status: 'PENDING' },
-      include: { merchant: true }
-    });
+    const tx = await findTransactionByIposRef(rawTxId);
 
-    const tx = transactions.find(t => t.id.replace(/-/g, '') === rawTxId);
+    if (!tx || tx.status !== 'PENDING') {
+      console.log(`Ignoring webhook for ${rawTxId}: ${tx ? `already ${tx.status}` : 'transaction not found'}`);
+      return NextResponse.json({ success: true });
+    }
 
-    if (tx && isSuccess) {
+    if (isSuccess) {
       await prisma.transaction.update({
         where: { id: tx.id },
-        data: { 
+        data: {
           status: 'SUCCESS',
           iposRrn: rrn || 'N/A'
         }
       });
 
-      // Notify GHL via Webhook only if transactionId was provided
+      // GHL needs its own transaction ID for webhooks. If we don't have it yet, GHL picks up
+      // the result through the iframe response + verify call, which backfills the ID.
       if (tx.ghlTransactionId) {
         await ghlService.sendWebhook({
           event: 'payment.captured',
@@ -52,11 +53,13 @@ export async function POST(request: Request) {
           }
         });
       } else {
-        console.log(`⚠️ Skipped GHL Webhook: No ghlTransactionId for tx ${tx.id} (handled via iframe)`);
+        console.log(`⚠️ No ghlTransactionId for tx ${tx.id} yet; GHL will be updated on verify`);
       }
 
       console.log(`✅ Webhook processed successfully for tx: ${tx.id}`);
-    } else if (tx) {
+    } else {
+      // GHL has no webhook event for failed one-time payments; it learns about the
+      // failure when the verify call returns { failed: true }.
       await prisma.transaction.update({
         where: { id: tx.id },
         data: { status: 'FAILED' }

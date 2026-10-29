@@ -19,6 +19,10 @@ function CheckoutContent() {
       const data = await res.json();
       
       if (res.ok && data.url) {
+        // Remembered for the success page, which reports it to GHL as the chargeId
+        try {
+          sessionStorage.setItem('iposRef', data.ref);
+        } catch {}
         window.location.href = data.url;
       } else {
         setError(data.error || 'Failed to initiate payment.');
