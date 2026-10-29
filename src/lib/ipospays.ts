@@ -1,4 +1,5 @@
 import forge from 'node-forge';
+import { toIposRef } from '@/lib/transactions';
 
 interface IposTransactionResponse {
   status: string;
@@ -123,7 +124,7 @@ class IposPaysService {
   }) {
     const token = params.authToken || await this.getAuthToken();
 
-    const sanitizedTxRefId = params.txRefId.replace(/-/g, '');
+    const sanitizedTxRefId = toIposRef(params.txRefId);
     
     const payload = {
       merchantAuthentication: {
@@ -197,7 +198,7 @@ class IposPaysService {
     const token = await this.getAuthToken();
 
     const response = await fetch(
-      `${this.hppQueryUrl}/queryPaymentStatus?tpn=${tpn}&transactionReferenceId=${txRefId}`,
+      `${this.hppQueryUrl}/queryPaymentStatus?tpn=${tpn}&transactionReferenceId=${toIposRef(txRefId)}`,
       {
         method: 'GET',
         headers: {
