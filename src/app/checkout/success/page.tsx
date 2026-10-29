@@ -13,7 +13,11 @@ function SuccessContent() {
     const responseCode = searchParams.get('responseCode');
     const responseMessage = searchParams.get('responseMessage');
     const transactionId = searchParams.get('transactionId'); // iPOSpays ID
-    const txRefId = searchParams.get('txId') || searchParams.get('transactionReferenceId');
+    let storedRef: string | null = null;
+    try {
+      storedRef = sessionStorage.getItem('iposRef');
+    } catch {}
+    const txRefId = searchParams.get('txId') || searchParams.get('transactionReferenceId') || storedRef;
 
     console.log('HPP Callback Params:', Object.fromEntries(searchParams.entries()));
 
@@ -23,10 +27,10 @@ function SuccessContent() {
       
       // Notify GHL parent window
       if (window.parent) {
+        // chargeId must be our iPOSpays reference so the verify call can find the transaction
         const msg = JSON.stringify({
-          type: 'custom_provider_payment_completed',
-          status: 'success',
-          chargeId: transactionId || txRefId || 'unknown'
+          type: 'custom_element_success_response',
+          chargeId: txRefId || transactionId || 'unknown'
         });
         window.parent.postMessage(msg, '*');
       }
@@ -37,8 +41,7 @@ function SuccessContent() {
       // Optionally notify GHL of error
       if (window.parent) {
         const msg = JSON.stringify({
-          type: 'custom_provider_payment_completed',
-          status: 'error',
+          type: 'custom_element_error_response',
           error: {
             description: responseMessage || 'Payment failed'
           }

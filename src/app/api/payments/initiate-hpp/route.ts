@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
+import { toIposRef } from '@/lib/transactions';
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     console.log('Incoming GHL Payment Initiation Request:', JSON.stringify(body, null, 2));
     const { locationId, amount, transactionId, orderId } = body;
+
+    if (!transactionId) {
+      console.warn('Payment initiated without a GHL transactionId; it will be linked on verify.');
+    }
 
     // 1. Fetch real credentials from DB
     let merchant = await prisma.merchantIntegration.findUnique({
@@ -58,8 +63,9 @@ export async function POST(request: Request) {
     });
 
     if (hppResponse.information) {
-      return NextResponse.json({ 
-        url: hppResponse.information 
+      return NextResponse.json({
+        url: hppResponse.information,
+        ref: toIposRef(tx.id)
       });
     } else {
       console.error('iPOSpays HPP Error:', hppResponse);
