@@ -36,3 +36,20 @@ Ensure these are set in your production environment:
 
 ---
 **Status**: Ready for Production Deployment.
+
+## 🔗 Direct pay links (Apple Pay / Google Pay)
+`https://payment.quantumos.ai/pay/<GHL invoice id>` — send this to a customer by text or email.
+It opens as a normal page, so the iPOSpays checkout is top-level and Apple Pay / Google Pay work
+(they are blocked inside GHL's invoice iframe). The amount always comes from the invoice's
+current amount due in GHL. When iPOSpays confirms the payment, it is recorded on the GHL invoice
+automatically (Record Payment, mode card when the last 4 digits are known).
+
+Setup (Vercel env vars):
+- `GHL_INVOICE_TOKEN`: a GHL **Private Integration** token for the sub-account with
+  `invoices.readonly` and `invoices.write` scopes (the marketplace app's OAuth token only has
+  payment-provider scopes).
+- `GHL_INVOICE_LOCATION_ID`: that sub-account's location ID. It must match a merchant row
+  with an iPOSpays TPN.
+
+Only the 24-character GHL invoice ID is accepted (not the invoice number), so links can't be
+guessed. Files: `src/app/pay/`, `src/app/api/pay/`, `src/lib/ghl-invoices.ts`, `src/lib/paylink.ts`.
