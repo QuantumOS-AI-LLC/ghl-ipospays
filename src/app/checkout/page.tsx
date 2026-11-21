@@ -1,16 +1,27 @@
 'use client';
 
-import { useEffect, useState, Suspense, useCallback } from 'react';
+import { useEffect, useState, Suspense, useCallback, useRef } from 'react';
 
 function CheckoutContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState<number | null>(null);
-  const [merchantName, setMerchantName] = useState('iPOSpays');
+  // The iPOSpays page is opened in its own tab: Apple Pay and Google Pay are blocked inside
+  // GHL's iframe (the iframe's payment permission doesn't follow it to payment.ipospays.com,
+  // and Apple validates the merchant against the top-level site).
+  const [hpp, setHpp] = useState<{ url: string; ref: string } | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [done, setDone] = useState(false);
+  const lastProps = useRef<unknown>(null);
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const initiateHpp = useCallback(async (props: any) => {
+    lastProps.current = props;
     try {
       setLoading(true);
+      setError(null);
+      setHpp(null);
+      setWaiting(false);
       const res = await fetch('/api/payments/initiate-hpp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -23,7 +34,8 @@ function CheckoutContent() {
         try {
           sessionStorage.setItem('iposRef', data.ref);
         } catch {}
-        window.location.href = data.url;
+        setHpp({ url: data.url, ref: data.ref });
+        setLoading(false);
       } else {
         setError(data.error || 'Failed to initiate payment.');
         setLoading(false);
@@ -33,6 +45,56 @@ function CheckoutContent() {
       setLoading(false);
     }
   }, []);
+
+  const pollStatus = useCallback((ref: string, startedAt: number) => {
+    const check = () => {
+      pollTimer.current = setTimeout(tick, 3000);
+    };
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/payments/status?ref=${encodeURIComponent(ref)}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (data.status === 'succeeded') {
+          setWaiting(false);
+          setDone(true);
+          // Same message the success page sends; GHL then calls verify with this chargeId
+          window.parent.postMessage(
+            JSON.stringify({ type: 'custom_element_success_response', chargeId: ref }),
+            '*'
+          );
+          return;
+        }
+        if (data.status === 'failed') {
+          setWaiting(false);
+          setHpp(null);
+          setError('The payment did not go through. You can try again.');
+          return;
+        }
+      } catch {}
+      // Keep checking for up to 30 minutes
+      if (Date.now() - startedAt < 30 * 60 * 1000) check();
+      else setWaiting(false);
+    };
+    check();
+  }, []);
+
+  useEffect(() => () => {
+    if (pollTimer.current) clearTimeout(pollTimer.current);
+  }, []);
+
+  const openCheckout = () => {
+    if (!hpp) return;
+    // Must run directly from the tap so the browser allows the new tab
+    const win = window.open(hpp.url, '_blank');
+    if (!win) {
+      // Popup blocked: fall back to paying inside the iframe (card only)
+      window.location.href = hpp.url;
+      return;
+    }
+    setWaiting(true);
+    if (pollTimer.current) clearTimeout(pollTimer.current);
+    pollStatus(hpp.ref, Date.now());
+  };
 
   useEffect(() => {
     // Notify GHL that we are ready (with a slight delay to ensure they are listening)
@@ -77,11 +139,51 @@ function CheckoutContent() {
             <h2 className="text-xl font-bold text-slate-800">Payment Error</h2>
             <p className="text-slate-500">{error}</p>
             <button 
-              onClick={() => window.location.reload()}
+              onClick={() => (lastProps.current ? initiateHpp(lastProps.current) : window.location.reload())}
               className="w-full bg-slate-800 text-white font-bold py-3 rounded-xl hover:bg-slate-900 transition-all"
             >
               Retry
             </button>
+          </div>
+        ) : done ? (
+          <div className="space-y-4">
+            <div className="inline-flex items-center justify-center w-16 h-16 bg-green-50 rounded-full text-green-500 mb-2">
+              <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path>
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-slate-800">Payment Confirmed</h2>
+            <p className="text-slate-500">Thank you! Your payment was received.</p>
+          </div>
+        ) : hpp && !loading ? (
+          <div className="space-y-6">
+            <div className="space-y-2">
+              <h2 className="text-2xl font-bold text-slate-800">
+                {amount ? `Pay $${Number(amount).toFixed(2)}` : 'Complete your payment'}
+              </h2>
+              <p className="text-slate-500">
+                {waiting
+                  ? 'Finish paying in the new tab. This page will update automatically when your payment goes through.'
+                  : 'Pay securely with Apple Pay, Google Pay or card. The secure checkout opens in a new tab.'}
+              </p>
+            </div>
+            {waiting && (
+              <div className="flex justify-center">
+                <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
+              </div>
+            )}
+            <button
+              onClick={openCheckout}
+              className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition-all"
+            >
+              {waiting ? 'Reopen secure checkout' : 'Continue to secure checkout'}
+            </button>
+            <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 flex items-center justify-center gap-3">
+              <svg className="w-5 h-5 text-slate-400" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd"></path>
+              </svg>
+              <span className="text-sm font-medium text-slate-400 uppercase tracking-wider">Secured by iPOSpays</span>
+            </div>
           </div>
         ) : (
           <div className="space-y-6">
@@ -90,10 +192,10 @@ function CheckoutContent() {
             </div>
             <div className="space-y-2">
               <h2 className="text-2xl font-bold text-slate-800">
-                {amount ? `Preparing $${amount.toFixed(2)} Payment` : 'Connecting to Secure Gateway...'}
+                {amount ? `Preparing $${Number(amount).toFixed(2)} Payment` : 'Connecting to Secure Gateway...'}
               </h2>
               <p className="text-slate-500">
-                Please wait while we redirect you to the secure iPOSpays checkout.
+                Please wait while we connect to the secure iPOSpays checkout.
               </p>
             </div>
             <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 flex items-center justify-center gap-3">

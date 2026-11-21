@@ -7,6 +7,9 @@ function SuccessContent() {
   const searchParams = useSearchParams();
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState('Verifying your payment...');
+  // True when iPOSpays sent the customer here in the separate checkout tab rather than
+  // inside GHL's iframe. The iframe learns the result by polling, so nothing is posted.
+  const [inOwnTab, setInOwnTab] = useState(false);
 
   useEffect(() => {
     // iPOSpays HPP redirect usually includes parameters in the URL
@@ -20,13 +23,15 @@ function SuccessContent() {
     const txRefId = searchParams.get('txId') || searchParams.get('transactionReferenceId') || storedRef;
 
     console.log('HPP Callback Params:', Object.fromEntries(searchParams.entries()));
+    const topLevel = window.parent === window;
+    setInOwnTab(topLevel);
 
     if (responseCode === '200' || responseMessage?.toLowerCase() === 'successful') {
       setStatus('success');
       setMessage('Payment successful!');
       
       // Notify GHL parent window
-      if (window.parent) {
+      if (!topLevel) {
         // chargeId must be our iPOSpays reference so the verify call can find the transaction
         const msg = JSON.stringify({
           type: 'custom_element_success_response',
@@ -39,7 +44,7 @@ function SuccessContent() {
       setMessage(responseMessage || 'Payment was not successful.');
       
       // Optionally notify GHL of error
-      if (window.parent) {
+      if (!topLevel) {
         const msg = JSON.stringify({
           type: 'custom_element_error_response',
           error: {
@@ -67,7 +72,11 @@ function SuccessContent() {
             </div>
             <h2 className="text-2xl font-bold text-slate-800">Payment Confirmed</h2>
             <p className="text-slate-500">{message}</p>
-            <p className="text-sm text-slate-400">You can now close this window if it doesn't close automatically.</p>
+            <p className="text-sm text-slate-400">
+              {inOwnTab
+                ? 'You can close this tab and return to your invoice.'
+                : "You can now close this window if it doesn't close automatically."}
+            </p>
           </div>
         )}
 
@@ -80,12 +89,16 @@ function SuccessContent() {
             </div>
             <h2 className="text-2xl font-bold text-slate-800">Payment Failed</h2>
             <p className="text-slate-500">{message}</p>
+            {inOwnTab ? (
+              <p className="text-sm text-slate-400">Close this tab and return to your invoice to try again.</p>
+            ) : (
             <button 
               onClick={() => window.history.back()}
               className="w-full bg-slate-800 text-white font-bold py-3 rounded-xl hover:bg-slate-900 transition-all"
             >
               Go Back
             </button>
+            )}
           </div>
         )}
       </div>
