@@ -239,8 +239,10 @@ class IposPaysService {
 
   /**
    * Hosted page that validates and saves a card without charging it ($0 card validation),
-   * used when GHL asks to add a card on file. The card token is read afterwards with
-   * queryPaymentStatus, like a normal payment.
+   * used when GHL asks to add a card on file. Per the iPOSpays HPP docs
+   * (docs.ipospays.com/hosted-payment-page/apidocs) this is the same getHostedPaymentPage call
+   * and merchant token as a sale, with transactionType 2 and amount "0". The card token is read
+   * afterwards with queryPaymentStatus, like a normal payment.
    */
   async getCardValidationPage(params: {
     tpn: string;
@@ -250,25 +252,18 @@ class IposPaysService {
     customerName?: string;
     authToken?: string;
   }) {
-    // The v3 endpoint wants the token made from the API key + secret (the old merchant token is
-    // refused with 401), so try that first and fall back to the merchant token.
-    const tokens: string[] = [];
-    if (this.apiKey && this.secretKey) {
-      try { tokens.push(await this.getTransactToken()); } catch {}
-    }
-    for (const t of [params.authToken, this.directToken]) if (t && !tokens.includes(t)) tokens.push(t);
+    const token = params.authToken || await this.getAuthToken();
     const payload = {
       merchantAuthentication: {
         merchantId: params.tpn.toString(),
         transactionReferenceId: toIposRef(params.txRefId),
       },
       transactionRequest: {
-        transactionType: 2, // card validation
+        transactionType: 2, // CARD VALIDATION ($0)
         amount: '0',
         tipsInputPrompt: false,
         calculateTax: false,
         calculateFee: false,
-        requestCardToken: true,
       },
       notificationOption: {
         notifyBySMS: false,
@@ -292,18 +287,15 @@ class IposPaysService {
         description: 'Save card for future payments',
       },
     };
-    let result: any = { httpStatus: 0, message: 'No iPOSpays credentials (set IPOSPAYS_API_KEY and IPOSPAYS_SECRET_KEY)' };
-    for (const token of tokens) {
-      const response = await fetch('https://payment.ipospays.com/api/v3/external-payment-transaction/card-validation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', token },
-        body: JSON.stringify(payload),
-      });
-      const data = await response.json().catch(() => ({}));
-      result = { httpStatus: response.status, ...data };
-      if (response.status !== 401 && response.status !== 403) break;
-    }
-    return result;
+    const response = await fetch(`${this.hppBaseUrl}/external-payment-transaction`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', token },
+      body: JSON.stringify(payload),
+    });
+    const text = await response.text().catch(() => '');
+    let data: any = {};
+    try { data = JSON.parse(text); } catch { data = { message: text.slice(0, 300) }; }
+    return { httpStatus: response.status, ...data };
   }
 
   private sanitizeName(name?: string): string {

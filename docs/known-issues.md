@@ -46,9 +46,10 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - Interval comes from GHL productDetails, else the GHL price API (`products/prices.readonly`),
   else monthly (logged).
 - Add card on file (2026-12): the checkout announces `addCardOnFileSupported`; on
-  `setup_initiate_props` it opens iPOSpays' $0 card-validation page
-  (`/api/v3/external-payment-transaction/card-validation`, transactionType 2) and saves the
-  returned card token as a `PaymentMethod`. Manual subscriptions from a contact then go
+  `setup_initiate_props` it opens iPOSpays' $0 card-validation page (the normal
+  getHostedPaymentPage call, `/api/v1/external-payment-transaction` with the merchant token,
+  `transactionType: 2`, `amount: "0"`, per docs.ipospays.com/hosted-payment-page/apidocs) and
+  saves the returned card token as a `PaymentMethod`. Manual subscriptions from a contact then go
   through `create_subscription` with that card.
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
