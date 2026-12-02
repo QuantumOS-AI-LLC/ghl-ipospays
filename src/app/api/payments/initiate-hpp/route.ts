@@ -87,7 +87,13 @@ export async function POST(request: Request) {
       transactionId: tx.id,
       ghlTransactionId: transactionId,
       ghlSubscriptionId: isSubscription ? String(body.subscriptionId) : null,
-      data: { mode: body.mode, saveCard: body.saveCard === true, amount, currency: body.currency, orderId: body.orderId, invoiceId: body.invoiceId, contactId: body.contact?.id, productDetails: body.productDetails },
+      data: {
+        mode: body.mode, saveCard: body.saveCard === true, amount, currency: body.currency,
+        orderId: body.orderId, invoiceId: body.invoiceId, contactId: body.contact?.id,
+        productDetails: body.productDetails,
+        // Everything else GHL sent (e.g. a recurring / auto-pay flag), contact reduced to its keys
+        ghlPayload: { ...body, contact: body.contact ? Object.keys(body.contact) : undefined, productDetails: undefined },
+      },
     });
 
     if (hppResponse.information) {
