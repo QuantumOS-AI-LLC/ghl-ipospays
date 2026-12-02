@@ -283,7 +283,7 @@ export async function chargeRenewal(subId: string) {
       chargeId: result.chargeId,
       ghlSubscriptionId: sub.ghlSubscriptionId,
       subscriptionSnapshot: subscriptionSnapshot(updated),
-      chargeSnapshot: { status: 'succeeded', amount: result.amountCents, chargeId: result.chargeId, chargedAt: result.chargedAt },
+      chargeSnapshot: { status: 'succeeded', amount: result.amountCents / 100, chargeId: result.chargeId, chargedAt: result.chargedAt },
     });
     if (done) {
       await ghlService.sendWebhook({
@@ -396,7 +396,7 @@ export async function createSubscriptionFromGhl(merchant: MerchantIntegration, b
     });
     transaction = {
       chargeId: result.chargeId,
-      chargeSnapshot: { id: result.chargeId, status: 'succeeded', amount: result.amountCents, chargeId: result.chargeId, currency: body.currency || 'USD', createdAt: result.chargedAt, chargedAt: result.chargedAt },
+      chargeSnapshot: { id: result.chargeId, status: 'succeeded', amount: result.amountCents / 100, chargeId: result.chargeId, currency: body.currency || 'USD', createdAt: result.chargedAt, chargedAt: result.chargedAt },
     };
   }
 

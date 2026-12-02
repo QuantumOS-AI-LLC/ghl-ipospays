@@ -44,7 +44,7 @@ export async function reconcilePending(hours = 72, limit = 100) {
             ghlTransactionId: tx.ghlTransactionId,
             chargeSnapshot: {
               status: 'succeeded',
-              amount: Math.round(tx.amount * 100),
+              amount: tx.amount, // dollars, as in GHL's examples
               chargeId: hp?.transactionId || hp?.rrn || tx.id,
               chargedAt: Math.floor(Date.now() / 1000),
             },

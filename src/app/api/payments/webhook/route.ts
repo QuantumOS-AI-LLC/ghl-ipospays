@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ghlService from '@/lib/ghl';
 import { findTransactionByIposRef } from '@/lib/transactions';
-import ipospays, { unwrapHp } from '@/lib/ipospays';
+import ipospays, { unwrapHp, safeShape } from '@/lib/ipospays';
 import { activateSubscriptionFromPayment, saveCardFromSetup } from '@/lib/subscriptions';
 import { logEvent } from '@/lib/events';
 
@@ -34,14 +34,25 @@ export async function POST(request: Request) {
     let isSuccess = false;
     let check: any = null;
     if (claimedSuccess) {
-      try {
-        const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
-        const confirmed = unwrapHp(status);
-        check = { httpStatus: status?.httpStatus, responseCode: confirmed?.responseCode, message: confirmed?.responseMessage || confirmed?.errResponseMessage || status?.message };
-        isSuccess = Number(confirmed?.responseCode) === 200;
-      } catch (err: any) {
-        console.error('Could not confirm webhook with iPOSpays:', err);
-        check = { error: err?.message };
+      // iPOSpays can send this before its status API shows the payment (seen 2026-12-02: the
+      // check came back empty, then confirmed seconds later), so ask up to 3 times.
+      for (let attempt = 1; attempt <= 3 && !isSuccess; attempt++) {
+        if (attempt > 1) await new Promise((r) => setTimeout(r, 2000));
+        try {
+          const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
+          const confirmed = unwrapHp(status);
+          const code = Number(confirmed?.responseCode);
+          check = {
+            attempt, httpStatus: status?.httpStatus, responseCode: confirmed?.responseCode,
+            message: confirmed?.responseMessage || confirmed?.errResponseMessage || status?.message,
+            reply: confirmed ? undefined : safeShape(status),
+          };
+          isSuccess = code === 200;
+          if ([400, 401, 402].includes(code)) break; // a definite failure, not a delay
+        } catch (err: any) {
+          console.error('Could not confirm webhook with iPOSpays:', err);
+          check = { attempt, error: err?.message };
+        }
       }
       await logEvent({
         type: 'ipos.webhook', ok: isSuccess,
@@ -82,7 +93,7 @@ export async function POST(request: Request) {
           locationId: tx.merchant.ghlLocationId,
           chargeSnapshot: {
             status: 'succeeded',
-            amount: Math.round(tx.amount * 100),
+            amount: tx.amount, // dollars, as in GHL's examples
             chargeId: iposTxId || rrn || tx.id,
             chargedAt: Math.floor(Date.now() / 1000)
           }

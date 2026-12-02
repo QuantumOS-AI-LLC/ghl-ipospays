@@ -22,7 +22,12 @@ the format.
 ## Security
 
 1. Fixed (2026-12): `/api/payments/webhook` now confirms every claimed success with iPOSpays
-   (`queryPaymentStatus`) before trusting it.
+   (`queryPaymentStatus`) before trusting it. iPOSpays can notify before its status API shows
+   the payment, so the check is tried up to 3 times, 2 s apart.
+4. Amounts sent to GHL (`chargeSnapshot.amount` in verify, `payment.captured`,
+   `subscription.charged`, `charge_payment` / `create_subscription` replies) are in dollars, as in
+   GHL's examples (`"amount": 100.00`). Before 2026-12-03 they were cents (and verify sent
+   amount/100). GHL's docs don't state the unit; GHL recorded invoices correctly either way.
 2. Partly fixed (2026-12): the provider `apiKey` comes from env `GHL_PROVIDER_API_KEY`. The
    old fallback `"internal-secret-key"` is public (this repo is public), so it never authorizes
    anything: queryUrl refuses `list_payment_methods`, `charge_payment`, `create_subscription`,
