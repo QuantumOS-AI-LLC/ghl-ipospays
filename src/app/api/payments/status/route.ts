@@ -36,6 +36,9 @@ export async function GET(request: Request) {
         const pm = await saveCardFromSetup(tx.id).catch((err) => { console.error('Saving card failed:', err); return null; });
         if (!pm) return NextResponse.json({ status: 'failed', message: 'The card could not be saved' });
       }
+      if (tx.mode === 'payment') {
+        await saveCardFromSetup(tx.id).catch((err) => console.error('Saving card failed:', err));
+      }
       return NextResponse.json({ status: 'succeeded' });
     }
   } catch (err) {
