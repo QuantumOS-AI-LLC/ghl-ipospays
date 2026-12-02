@@ -68,7 +68,7 @@ export async function POST(request: Request) {
       if (tx.mode === 'subscription') {
         await activateSubscriptionFromPayment(tx.id).catch((err) => console.error('Subscription activation failed:', err));
       }
-      if (tx.mode === 'setup') {
+      if (tx.mode === 'setup' || tx.mode === 'payment') {
         await saveCardFromSetup(tx.id).catch((err) => console.error('Saving card failed:', err));
       }
 

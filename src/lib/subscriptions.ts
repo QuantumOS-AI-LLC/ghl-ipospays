@@ -146,15 +146,25 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
 }
 
 /** After a "save card" (card validation) checkout succeeds: store the card for the GHL contact. */
+/**
+ * Saves the card used for a successful "add card" ($0) or one-time payment to the contact, so
+ * GHL can charge it later (recurring invoices with auto-pay use the card from the first paid
+ * invoice). Safe to call more than once.
+ */
 export async function saveCardFromSetup(txId: string): Promise<PaymentMethod | null> {
   const tx = await prisma.transaction.findUnique({ where: { id: txId }, include: { merchant: true } });
-  if (!tx || tx.mode !== 'setup' || tx.status !== 'SUCCESS') return null;
+  if (!tx || (tx.mode !== 'setup' && tx.mode !== 'payment') || tx.status !== 'SUCCESS') return null;
+  if (tx.mode === 'payment' && !tx.ghlContactId) return null;
   const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
   const card = savedCardFrom(status?.iposHPResponse ?? status);
+  // One-time payments only carry a card token when the customer chose to save the card
+  if (!card && tx.mode === 'payment') return null;
   if (!card || !tx.ghlContactId) {
     await logEvent({
       type: 'card.missing', ok: false,
-      message: !card ? 'Card validation succeeded but iPOSpays returned no card token' : 'No GHL contact on the save-card request',
+      message: !card
+        ? `${tx.mode === 'setup' ? 'Card validation' : 'Payment'} succeeded but iPOSpays returned no card token`
+        : 'No GHL contact on the save-card request',
       locationId: tx.merchant.ghlLocationId, transactionId: tx.id,
       data: { statusKeys: Object.keys((status?.iposHPResponse ?? status) || {}) },
     });
@@ -163,7 +173,7 @@ export async function saveCardFromSetup(txId: string): Promise<PaymentMethod | n
   const pm = await savePaymentMethod(tx.merchantId, tx.ghlContactId, card);
   await logEvent({
     type: 'card.saved',
-    message: `${card.cardType ?? 'Card'} ****${card.last4 ?? '????'} saved for contact ${tx.ghlContactId}`,
+    message: `${card.cardType ?? 'Card'} ****${card.last4 ?? '????'} saved for contact ${tx.ghlContactId}${tx.mode === 'payment' ? ' (from a payment)' : ''}`,
     locationId: tx.merchant.ghlLocationId, transactionId: tx.id,
     data: { paymentMethodId: pm.id, contactId: tx.ghlContactId },
   });

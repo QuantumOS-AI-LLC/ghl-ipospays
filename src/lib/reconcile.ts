@@ -33,7 +33,10 @@ export async function reconcilePending(hours = 72, limit = 100) {
         await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'SUCCESS', iposRrn: hp?.rrn || null } });
         if (tx.mode === 'subscription') await activateSubscriptionFromPayment(tx.id);
         else if (tx.mode === 'setup') await saveCardFromSetup(tx.id);
-        else if (tx.ghlTransactionId) {
+        else {
+          await saveCardFromSetup(tx.id).catch(() => null);
+        }
+        if (tx.mode !== 'subscription' && tx.mode !== 'setup' && tx.ghlTransactionId) {
           await ghlService.sendWebhook({
             event: 'payment.captured',
             locationId: tx.merchant.ghlLocationId,

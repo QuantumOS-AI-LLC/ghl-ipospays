@@ -6,6 +6,7 @@ import ghlService, { isTrustedProviderKey, PROVIDER_KEY_IS_PRIVATE } from '@/lib
 import { logEvent } from '@/lib/events';
 import {
   activateSubscriptionFromPayment,
+  saveCardFromSetup,
   chargeSavedCard,
   createSubscriptionFromGhl,
   subscriptionSnapshot,
@@ -221,6 +222,11 @@ async function handleVerify(ghlTransactionId: string, chargeId?: string) {
           iposRrn: hppResp.rrn || 'N/A'
         }
       });
+
+      // Keep the card for later auto-pay (recurring invoices)
+      if (tx.mode === 'payment') {
+        await saveCardFromSetup(tx.id).catch((err) => console.error('Saving card failed:', err));
+      }
 
       // Notify GHL via Webhook as well (one-time payments; subscriptions get their status in the reply)
       if (tx.mode !== 'subscription') {
