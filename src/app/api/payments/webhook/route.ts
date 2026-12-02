@@ -3,7 +3,7 @@ import prisma from '@/lib/db';
 import ghlService from '@/lib/ghl';
 import { findTransactionByIposRef } from '@/lib/transactions';
 import ipospays, { unwrapHp } from '@/lib/ipospays';
-import { activateSubscriptionFromPayment } from '@/lib/subscriptions';
+import { activateSubscriptionFromPayment, saveCardFromSetup } from '@/lib/subscriptions';
 import { logEvent } from '@/lib/events';
 
 export async function POST(request: Request) {
@@ -64,10 +64,13 @@ export async function POST(request: Request) {
       if (tx.mode === 'subscription') {
         await activateSubscriptionFromPayment(tx.id).catch((err) => console.error('Subscription activation failed:', err));
       }
+      if (tx.mode === 'setup') {
+        await saveCardFromSetup(tx.id).catch((err) => console.error('Saving card failed:', err));
+      }
 
       // GHL needs its own transaction ID for webhooks. If we don't have it yet, GHL picks up
       // the result through the iframe response + verify call, which backfills the ID.
-      if (tx.ghlTransactionId && tx.mode !== 'subscription') {
+      if (tx.ghlTransactionId && tx.mode !== 'subscription' && tx.mode !== 'setup') {
         await ghlService.sendWebhook({
           event: 'payment.captured',
           chargeId: iposTxId || rrn || tx.id,

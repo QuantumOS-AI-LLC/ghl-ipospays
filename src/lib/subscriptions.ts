@@ -145,6 +145,31 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
   return sub;
 }
 
+/** After a "save card" (card validation) checkout succeeds: store the card for the GHL contact. */
+export async function saveCardFromSetup(txId: string): Promise<PaymentMethod | null> {
+  const tx = await prisma.transaction.findUnique({ where: { id: txId }, include: { merchant: true } });
+  if (!tx || tx.mode !== 'setup' || tx.status !== 'SUCCESS') return null;
+  const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id);
+  const card = savedCardFrom(status?.iposHPResponse ?? status);
+  if (!card || !tx.ghlContactId) {
+    await logEvent({
+      type: 'card.missing', ok: false,
+      message: !card ? 'Card validation succeeded but iPOSpays returned no card token' : 'No GHL contact on the save-card request',
+      locationId: tx.merchant.ghlLocationId, transactionId: tx.id,
+      data: { statusKeys: Object.keys((status?.iposHPResponse ?? status) || {}) },
+    });
+    return null;
+  }
+  const pm = await savePaymentMethod(tx.merchantId, tx.ghlContactId, card);
+  await logEvent({
+    type: 'card.saved',
+    message: `${card.cardType ?? 'Card'} ****${card.last4 ?? '????'} saved for contact ${tx.ghlContactId}`,
+    locationId: tx.merchant.ghlLocationId, transactionId: tx.id,
+    data: { paymentMethodId: pm.id, contactId: tx.ghlContactId },
+  });
+  return pm;
+}
+
 type ChargeResult = { approved: boolean; message: string; tx: { id: string }; chargeId: string; amountCents: number; chargedAt: number };
 
 // Charges a saved card once and records the transaction.

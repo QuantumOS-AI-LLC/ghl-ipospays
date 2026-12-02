@@ -12,6 +12,8 @@ function CheckoutContent() {
   const [hpp, setHpp] = useState<{ url: string; ref: string } | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [done, setDone] = useState(false);
+  // GHL "add card on file": save the card without charging it
+  const [setupMode, setSetupMode] = useState(false);
   const lastProps = useRef<unknown>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -67,7 +69,7 @@ function CheckoutContent() {
         if (data.status === 'failed') {
           setWaiting(false);
           setHpp(null);
-          setError('The payment did not go through. You can try again.');
+          setError(data.message || 'The payment did not go through. You can try again.');
           return;
         }
       } catch {}
@@ -99,7 +101,7 @@ function CheckoutContent() {
   useEffect(() => {
     // Notify GHL that we are ready (with a slight delay to ensure they are listening)
     const timeout = setTimeout(() => {
-      const msg = JSON.stringify({ type: 'custom_provider_ready', loaded: true });
+      const msg = JSON.stringify({ type: 'custom_provider_ready', loaded: true, addCardOnFileSupported: true });
       window.parent.postMessage(msg, '*');
     }, 1000);
 
@@ -117,8 +119,15 @@ function CheckoutContent() {
       }
 
       if (data.type === 'payment_initiate_props') {
+        setSetupMode(false);
         setAmount(data.amount);
         initiateHpp(data);
+      }
+
+      if (data.type === 'setup_initiate_props') {
+        setSetupMode(true);
+        setAmount(null);
+        initiateHpp({ ...data, mode: 'setup' });
       }
     };
 
@@ -152,19 +161,23 @@ function CheckoutContent() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path>
               </svg>
             </div>
-            <h2 className="text-2xl font-bold text-slate-800">Payment Confirmed</h2>
-            <p className="text-slate-500">Thank you! Your payment was received.</p>
+            <h2 className="text-2xl font-bold text-slate-800">{setupMode ? 'Card Saved' : 'Payment Confirmed'}</h2>
+            <p className="text-slate-500">{setupMode ? 'Your card was saved for future payments.' : 'Thank you! Your payment was received.'}</p>
           </div>
         ) : hpp && !loading ? (
           <div className="space-y-6">
             <div className="space-y-2">
               <h2 className="text-2xl font-bold text-slate-800">
-                {amount ? `Pay $${Number(amount).toFixed(2)}` : 'Complete your payment'}
+                {setupMode ? 'Save your card' : amount ? `Pay $${Number(amount).toFixed(2)}` : 'Complete your payment'}
               </h2>
               <p className="text-slate-500">
                 {waiting
-                  ? 'Finish paying in the new tab. This page will update automatically when your payment goes through.'
-                  : 'Pay securely with Apple Pay, Google Pay or card. The secure checkout opens in a new tab.'}
+                  ? setupMode
+                    ? 'Finish entering your card in the new tab. This page will update automatically when it is saved.'
+                    : 'Finish paying in the new tab. This page will update automatically when your payment goes through.'
+                  : setupMode
+                    ? 'Your card is verified and saved securely for future payments. You will not be charged now.'
+                    : 'Pay securely with Apple Pay, Google Pay or card. The secure checkout opens in a new tab.'}
               </p>
             </div>
             {waiting && (

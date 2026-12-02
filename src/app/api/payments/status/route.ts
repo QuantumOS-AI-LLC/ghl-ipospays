@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
 import { findTransactionByIposRef } from '@/lib/transactions';
-import { activateSubscriptionFromPayment } from '@/lib/subscriptions';
+import { activateSubscriptionFromPayment, saveCardFromSetup } from '@/lib/subscriptions';
 
 // Polled by the checkout iframe while the customer pays on the iPOSpays page in a separate
 // tab (Apple Pay / Google Pay only work there, not inside GHL's iframe). Returns
@@ -31,6 +31,10 @@ export async function GET(request: Request) {
       });
       if (tx.mode === 'subscription') {
         await activateSubscriptionFromPayment(tx.id).catch((err) => console.error('Subscription activation failed:', err));
+      }
+      if (tx.mode === 'setup') {
+        const pm = await saveCardFromSetup(tx.id).catch((err) => { console.error('Saving card failed:', err); return null; });
+        if (!pm) return NextResponse.json({ status: 'failed', message: 'The card could not be saved' });
       }
       return NextResponse.json({ status: 'succeeded' });
     }

@@ -198,6 +198,64 @@ class IposPaysService {
     return data;
   }
 
+  /**
+   * Hosted page that validates and saves a card without charging it ($0 card validation),
+   * used when GHL asks to add a card on file. The card token is read afterwards with
+   * queryPaymentStatus, like a normal payment.
+   */
+  async getCardValidationPage(params: {
+    tpn: string;
+    txRefId: string;
+    returnUrl: string;
+    customerEmail?: string;
+    customerName?: string;
+    authToken?: string;
+  }) {
+    const token = params.authToken || await this.getAuthToken();
+    const payload = {
+      merchantAuthentication: {
+        merchantId: params.tpn.toString(),
+        transactionReferenceId: toIposRef(params.txRefId),
+      },
+      transactionRequest: {
+        transactionType: 2, // card validation
+        amount: '0',
+        tipsInputPrompt: false,
+        calculateTax: false,
+        calculateFee: false,
+        requestCardToken: true,
+      },
+      notificationOption: {
+        notifyBySMS: false,
+        notifyByPOST: true,
+        postAPI: `${process.env.NEXT_PUBLIC_APP_URL}/api/payments/webhook`,
+        notifyByRedirect: true,
+        returnUrl: params.returnUrl,
+        failureUrl: params.returnUrl,
+        cancelUrl: params.returnUrl,
+      },
+      preferences: {
+        integrationType: 1,
+        avsVerification: true,
+        eReceipt: false,
+        customerName: this.sanitizeName(params.customerName),
+        customerEmail: this.sanitizeEmail(params.customerEmail),
+        requestCardToken: true,
+      },
+      personalization: {
+        merchantName: 'iPOSpays Payment',
+        description: 'Save card for future payments',
+      },
+    };
+    const response = await fetch('https://payment.ipospays.com/api/v3/external-payment-transaction/card-validation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', token },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    return { httpStatus: response.status, ...data };
+  }
+
   private sanitizeName(name?: string): string {
     if (!name) return 'Valued Customer';
     // Remove numbers and special chars to check for real names
