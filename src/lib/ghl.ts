@@ -8,6 +8,16 @@ const API = 'https://services.leadconnectorhq.com';
 // random value and re-save each location's settings to rotate it.
 export const PROVIDER_API_KEY = process.env.GHL_PROVIDER_API_KEY || 'internal-secret-key';
 
+// The fallback value is public (it is in this repo), so it must never authorize anything.
+// Incoming requests that read saved cards, move money or refund are refused until a private
+// GHL_PROVIDER_API_KEY is set and each location's settings have been re-saved.
+export const PROVIDER_KEY_IS_PRIVATE =
+  !!process.env.GHL_PROVIDER_API_KEY && process.env.GHL_PROVIDER_API_KEY !== 'internal-secret-key';
+
+export function isTrustedProviderKey(given: unknown): boolean {
+  return PROVIDER_KEY_IS_PRIVATE && typeof given === 'string' && given === PROVIDER_API_KEY;
+}
+
 export type GhlWebhookEvent =
   | 'payment.captured'
   | 'subscription.charged'

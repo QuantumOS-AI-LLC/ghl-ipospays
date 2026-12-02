@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
 import { findTransactionByIposRef } from '@/lib/transactions';
-import ghlService, { PROVIDER_API_KEY } from '@/lib/ghl';
+import ghlService, { isTrustedProviderKey, PROVIDER_KEY_IS_PRIVATE } from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
 import {
   activateSubscriptionFromPayment,
@@ -11,17 +11,18 @@ import {
   subscriptionSnapshot,
 } from '@/lib/subscriptions';
 
-// Request types that read saved cards or move money must carry the apiKey we registered with GHL.
-const PROTECTED_TYPES = new Set(['list_payment_methods', 'charge_payment', 'create_subscription', 'cancel_subscription']);
+// Request types that read saved cards, move money or refund must carry our private apiKey.
+const PROTECTED_TYPES = new Set(['list_payment_methods', 'charge_payment', 'create_subscription', 'cancel_subscription', 'refund']);
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { type, transactionId } = body;
 
-    if (PROTECTED_TYPES.has(type) && body.apiKey !== PROVIDER_API_KEY) {
-      console.warn(`Rejected queryUrl ${type}: bad apiKey`);
-      await logEvent({ type: 'query.rejected', ok: false, message: `${type}: wrong or missing apiKey`, locationId: body.locationId });
+    if (PROTECTED_TYPES.has(type) && !isTrustedProviderKey(body.apiKey)) {
+      const why = PROVIDER_KEY_IS_PRIVATE ? 'wrong or missing apiKey' : 'GHL_PROVIDER_API_KEY is not set, so this request type is disabled';
+      console.warn(`Rejected queryUrl ${type}: ${why}`);
+      await logEvent({ type: 'query.rejected', ok: false, message: `${type}: ${why}`, locationId: body.locationId });
       return NextResponse.json({ failed: true, message: 'Unauthorized' }, { status: 401 });
     }
 

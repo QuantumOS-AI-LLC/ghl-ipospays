@@ -23,11 +23,14 @@ the format.
 
 1. Fixed (2026-12): `/api/payments/webhook` now confirms every claimed success with iPOSpays
    (`queryPaymentStatus`) before trusting it.
-2. Partly fixed (2026-12): the provider `apiKey` now comes from env `GHL_PROVIDER_API_KEY`
-   (falls back to the old `"internal-secret-key"`), and queryUrl requires it for
-   `list_payment_methods`, `charge_payment`, `create_subscription` and `cancel_subscription`.
-   After setting the env var, re-save each location's settings so GHL gets the new key.
-   Still open: a per-location key, and checking it on `verify` / `refund`.
+2. Partly fixed (2026-12): the provider `apiKey` comes from env `GHL_PROVIDER_API_KEY`. The
+   old fallback `"internal-secret-key"` is public (this repo is public), so it never authorizes
+   anything: queryUrl refuses `list_payment_methods`, `charge_payment`, `create_subscription`,
+   `cancel_subscription` and `refund` until a private key is set and each location's settings
+   are re-saved (that sends the key to GHL). Still open: a per-location key, and `verify`
+   (read-only) does not check it.
+3. Never commit tokens, TPNs, keys or database URLs: the repo is public. Real values live only in
+   Vercel environment variables.
 
 ## Recurring payments (added 2026-12)
 
