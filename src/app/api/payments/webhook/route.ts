@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ghlService from '@/lib/ghl';
 import { findTransactionByIposRef } from '@/lib/transactions';
+import ipospays, { unwrapHp } from '@/lib/ipospays';
+import { activateSubscriptionFromPayment } from '@/lib/subscriptions';
 
 export async function POST(request: Request) {
   try {
@@ -18,13 +20,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing transactionReferenceId' }, { status: 400 });
     }
 
-    const isSuccess = responseCode === 200 || responseCode === '200';
+    const claimedSuccess = responseCode === 200 || responseCode === '200';
 
     const tx = await findTransactionByIposRef(rawTxId);
 
     if (!tx || tx.status !== 'PENDING') {
       console.log(`Ignoring webhook for ${rawTxId}: ${tx ? `already ${tx.status}` : 'transaction not found'}`);
       return NextResponse.json({ success: true });
+    }
+
+    // This endpoint is public, so never trust a "paid" claim on its own: confirm with iPOSpays.
+    let isSuccess = false;
+    if (claimedSuccess) {
+      try {
+        const confirmed = unwrapHp(await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id));
+        isSuccess = Number(confirmed?.responseCode) === 200;
+      } catch (err) {
+        console.error('Could not confirm webhook with iPOSpays:', err);
+      }
+      if (!isSuccess) {
+        console.warn(`Webhook for ${rawTxId} claimed success but iPOSpays does not confirm it; leaving it pending`);
+        return NextResponse.json({ success: true });
+      }
     }
 
     if (isSuccess) {
@@ -36,18 +53,22 @@ export async function POST(request: Request) {
         }
       });
 
+      // Subscriptions: save the card and start the schedule now (verify will report it to GHL).
+      if (tx.mode === 'subscription') {
+        await activateSubscriptionFromPayment(tx.id).catch((err) => console.error('Subscription activation failed:', err));
+      }
+
       // GHL needs its own transaction ID for webhooks. If we don't have it yet, GHL picks up
       // the result through the iframe response + verify call, which backfills the ID.
-      if (tx.ghlTransactionId) {
+      if (tx.ghlTransactionId && tx.mode !== 'subscription') {
         await ghlService.sendWebhook({
           event: 'payment.captured',
           chargeId: iposTxId || rrn || tx.id,
           ghlTransactionId: tx.ghlTransactionId,
           locationId: tx.merchant.ghlLocationId,
-          apiKey: "internal-secret-key",
           chargeSnapshot: {
             status: 'succeeded',
-            amount: tx.amount,
+            amount: Math.round(tx.amount * 100),
             chargeId: iposTxId || rrn || tx.id,
             chargedAt: Math.floor(Date.now() / 1000)
           }

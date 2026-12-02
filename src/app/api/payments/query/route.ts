@@ -2,28 +2,153 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
 import { findTransactionByIposRef } from '@/lib/transactions';
+import ghlService, { PROVIDER_API_KEY } from '@/lib/ghl';
+import {
+  activateSubscriptionFromPayment,
+  chargeSavedCard,
+  createSubscriptionFromGhl,
+  subscriptionSnapshot,
+} from '@/lib/subscriptions';
+
+// Request types that read saved cards or move money must carry the apiKey we registered with GHL.
+const PROTECTED_TYPES = new Set(['list_payment_methods', 'charge_payment', 'create_subscription', 'cancel_subscription']);
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { type, transactionId } = body;
 
-    if (type === 'verify') {
-      return await handleVerify(transactionId, body.chargeId);
+    if (PROTECTED_TYPES.has(type) && body.apiKey !== PROVIDER_API_KEY) {
+      console.warn(`Rejected queryUrl ${type}: bad apiKey`);
+      return NextResponse.json({ failed: true, message: 'Unauthorized' }, { status: 401 });
     }
 
-    if (type === 'refund') {
-      const { amount, chargeId } = body;
-      return await handleRefund(transactionId, amount, chargeId);
+    switch (type) {
+      case 'verify':
+        return await handleVerify(transactionId, body.chargeId);
+      case 'refund':
+        return await handleRefund(transactionId, body.amount, body.chargeId);
+      case 'list_payment_methods':
+        return await handleListPaymentMethods(body);
+      case 'charge_payment':
+        return await handleChargePayment(body);
+      case 'create_subscription':
+        return await handleCreateSubscription(body);
+      case 'cancel_subscription':
+        return await handleCancelSubscription(body);
     }
 
-    // Future: Handle other types like 'refund', 'charge_payment', etc.
     return NextResponse.json({ error: 'Unsupported query type' }, { status: 400 });
 
   } catch (error) {
     console.error('Query API Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
+}
+
+async function merchantFor(locationId?: string) {
+  if (!locationId) return null;
+  return prisma.merchantIntegration.findUnique({ where: { ghlLocationId: locationId } });
+}
+
+// Success response for verify; subscriptions also need their status, or GHL leaves them "Incomplete".
+async function verifySuccess(tx: { id: string; amount: number; ghlTransactionId: string | null; mode: string | null }) {
+  const base: Record<string, unknown> = {
+    success: true,
+    chargeSnapshot: {
+      transactionId: tx.ghlTransactionId,
+      amount: tx.amount / 100, // unchanged from the original one-time flow
+      status: 'succeeded',
+    },
+  };
+  if (tx.mode !== 'subscription') return base;
+
+  const sub = await activateSubscriptionFromPayment(tx.id);
+  if (!sub) {
+    // Paid, but no saved card: the payment stands, the subscription can't renew automatically.
+    return { ...base, message: 'Payment succeeded but the card could not be saved for renewals' };
+  }
+  const snapshot = subscriptionSnapshot(sub);
+  return { ...base, subscriptionStatus: snapshot.status, subscriptionSnapshot: snapshot };
+}
+
+async function handleListPaymentMethods(body: any) {
+  const merchant = await merchantFor(body.locationId);
+  if (!merchant || !body.contactId) return NextResponse.json([]);
+  const methods = await prisma.paymentMethod.findMany({
+    where: { merchantId: merchant.id, ghlContactId: body.contactId },
+    orderBy: { updatedAt: 'desc' },
+  });
+  return NextResponse.json(
+    methods.map((m) => ({
+      id: m.id,
+      type: 'card',
+      title: m.cardType || 'Card',
+      subTitle: `**** **** **** ${m.last4 || '????'}`,
+      expiry: m.expiry || '',
+      customerId: m.ghlContactId,
+      imageUrl: '',
+    })),
+  );
+}
+
+async function handleChargePayment(body: any) {
+  const pm = await prisma.paymentMethod.findUnique({ where: { id: String(body.paymentMethodId || '') }, include: { merchant: true } });
+  if (!pm || (body.contactId && pm.ghlContactId !== body.contactId)) {
+    return NextResponse.json({ failed: true, message: 'Payment method not found' });
+  }
+  const amount = Number(body.amount);
+  if (!(amount > 0)) return NextResponse.json({ failed: true, message: 'Invalid amount' });
+
+  const result = await chargeSavedCard({
+    merchant: pm.merchant,
+    paymentMethod: pm,
+    amount,
+    currency: body.currency,
+    mode: 'payment',
+    ghlTransactionId: body.transactionId,
+  });
+  const snapshot = {
+    id: result.chargeId,
+    status: result.approved ? 'succeeded' : 'failed',
+    amount: result.amountCents,
+    chargeId: result.chargeId,
+    chargedAt: result.chargedAt,
+  };
+  return NextResponse.json(
+    result.approved
+      ? { success: true, chargeId: result.chargeId, message: result.message, chargeSnapshot: snapshot }
+      : { failed: true, chargeId: result.chargeId, message: result.message, chargeSnapshot: snapshot },
+  );
+}
+
+async function handleCreateSubscription(body: any) {
+  const merchant = await merchantFor(body.locationId);
+  if (!merchant) return NextResponse.json({ failed: true, message: 'Location not connected' });
+  if (!body.subscriptionId || !body.paymentMethodId) {
+    return NextResponse.json({ failed: true, message: 'subscriptionId and paymentMethodId are required' });
+  }
+  return NextResponse.json(await createSubscriptionFromGhl(merchant, body));
+}
+
+async function handleCancelSubscription(body: any) {
+  const id = String(body.subscriptionId || '');
+  const sub = await prisma.subscription.findFirst({
+    where: { OR: [{ id }, { ghlSubscriptionId: id }] },
+    include: { merchant: true },
+  });
+  if (!sub) return NextResponse.json({ status: 'canceled', message: 'Subscription not found' });
+  if (sub.status !== 'canceled') {
+    const updated = await prisma.subscription.update({ where: { id: sub.id }, data: { status: 'canceled' } });
+    console.log(`Subscription ${sub.ghlSubscriptionId} canceled`);
+    await ghlService.sendWebhook({
+      event: 'subscription.updated',
+      locationId: sub.merchant.ghlLocationId,
+      ghlSubscriptionId: sub.ghlSubscriptionId,
+      subscriptionSnapshot: subscriptionSnapshot(updated),
+    });
+  }
+  return NextResponse.json({ status: 'canceled' });
 }
 
 async function handleVerify(ghlTransactionId: string, chargeId?: string) {
@@ -57,14 +182,7 @@ async function handleVerify(ghlTransactionId: string, chargeId?: string) {
 
   // If already marked success in our DB, return success immediately
   if (tx.status === 'SUCCESS') {
-    return NextResponse.json({
-      success: true,
-      chargeSnapshot: {
-        transactionId: tx.ghlTransactionId,
-        amount: tx.amount / 100,
-        status: 'succeeded'
-      }
-    });
+    return NextResponse.json(await verifySuccess(tx));
   }
 
   // Otherwise, poll iPOSpays for the latest status
@@ -81,30 +199,23 @@ async function handleVerify(ghlTransactionId: string, chargeId?: string) {
         }
       });
 
-      // Notify GHL via Webhook as well (Best Practice per Step 11)
-      const ghlService = (await import('@/lib/ghl')).default;
-      await ghlService.sendWebhook({
-        event: 'payment.captured',
-        chargeId: hppResp.transactionId || hppResp.rrn || tx.id,
-        ghlTransactionId: ghlTransactionId,
-        locationId: tx.merchant.ghlLocationId,
-        apiKey: "internal-secret-key", // Should match what was sent in connect-config
-        chargeSnapshot: {
-          status: 'succeeded',
-          amount: tx.amount,
+      // Notify GHL via Webhook as well (one-time payments; subscriptions get their status in the reply)
+      if (tx.mode !== 'subscription') {
+        await ghlService.sendWebhook({
+          event: 'payment.captured',
           chargeId: hppResp.transactionId || hppResp.rrn || tx.id,
-          chargedAt: Math.floor(Date.now() / 1000)
-        }
-      });
+          ghlTransactionId: ghlTransactionId,
+          locationId: tx.merchant.ghlLocationId,
+          chargeSnapshot: {
+            status: 'succeeded',
+            amount: Math.round(tx.amount * 100),
+            chargeId: hppResp.transactionId || hppResp.rrn || tx.id,
+            chargedAt: Math.floor(Date.now() / 1000)
+          }
+        });
+      }
 
-      return NextResponse.json({
-        success: true,
-        chargeSnapshot: {
-          transactionId: tx.ghlTransactionId,
-          amount: tx.amount / 100,
-          status: 'succeeded'
-        }
-      });
+      return NextResponse.json(await verifySuccess(tx));
     } else {
       return NextResponse.json({ success: false, status: 'pending' });
     }

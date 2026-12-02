@@ -19,12 +19,30 @@ GHL sends refunds to the queryUrl (`/api/payments/query`, `type: "refund"` → `
 Items 2 and 5 need the iPOSpays refund/void API docs or a real sample response. Don't guess
 the format.
 
-## Security (deferred)
+## Security
 
-1. `/api/payments/webhook` is unauthenticated: anyone who knows a transaction reference can
-   POST `responseCode: 200` and GHL marks the invoice paid. Fix by re-querying iPOSpays
-   (`queryPaymentStatus`) before trusting the webhook, or by verifying a signature if iPOSpays
-   provides one.
-2. The GHL provider `apiKey` is hardcoded as `"internal-secret-key"` (settings, webhook and
-   query routes), and the query route never checks it. Generate a per-location secret,
-   store it in the DB, and verify it on incoming queryUrl calls.
+1. Fixed (2026-12): `/api/payments/webhook` now confirms every claimed success with iPOSpays
+   (`queryPaymentStatus`) before trusting it.
+2. Partly fixed (2026-12): the provider `apiKey` now comes from env `GHL_PROVIDER_API_KEY`
+   (falls back to the old `"internal-secret-key"`), and queryUrl requires it for
+   `list_payment_methods`, `charge_payment`, `create_subscription` and `cancel_subscription`.
+   After setting the env var, re-save each location's settings so GHL gets the new key.
+   Still open: a per-location key, and checking it on `verify` / `refund`.
+
+## Recurring payments (added 2026-12)
+
+GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscriptions.ts`).
+- First payment (`mode: "subscription"`): the hosted page is created with `requestCardToken`,
+  the card token is saved as a `PaymentMethod`, and a `Subscription` is scheduled. `verify`
+  returns `subscriptionStatus` + `subscriptionSnapshot` so GHL marks it active.
+- Renewals: `/api/cron/subscriptions` runs daily (vercel.json, needs env `CRON_SECRET`),
+  charges due subscriptions with iPOS Transact + card token and sends `subscription.charged`.
+  Three failed daily attempts mark it `unpaid` (`subscription.updated`).
+- queryUrl also handles `list_payment_methods`, `charge_payment`, `create_subscription`,
+  `cancel_subscription`.
+- Interval comes from GHL productDetails, else the GHL price API (`products/prices.readonly`),
+  else monthly (logged).
+- Not yet: free trials / $0 first payments, add-card-on-file without a payment
+  (`setup_initiate_props`), customer card updates, refunds of renewals.
+- Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
+  else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.

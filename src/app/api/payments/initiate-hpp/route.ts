@@ -7,7 +7,9 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     console.log('Incoming GHL Payment Initiation Request:', JSON.stringify(body, null, 2));
-    const { locationId, amount, transactionId, orderId } = body;
+    const { locationId, amount, transactionId } = body;
+    // GHL sends mode "subscription" (with its subscriptionId) for recurring products
+    const isSubscription = body.mode === 'subscription' && !!body.subscriptionId;
 
     if (!transactionId) {
       console.warn('Payment initiated without a GHL transactionId; it will be linked on verify.');
@@ -42,8 +44,12 @@ export async function POST(request: Request) {
         ghlTransactionId: transactionId,
         ghlInvoiceId: body.invoiceId || body.orderId || 'N/A',
         amount: amount,
-        currency: 'USD',
+        currency: body.currency || 'USD',
         status: 'PENDING',
+        mode: isSubscription ? 'subscription' : 'payment',
+        ghlSubscriptionId: isSubscription ? String(body.subscriptionId) : null,
+        ghlContactId: body.contact?.id || null,
+        productDetails: body.productDetails ?? undefined,
       },
     });
 
@@ -58,8 +64,10 @@ export async function POST(request: Request) {
       returnUrl: `${process.env.NEXT_PUBLIC_APP_URL}/checkout/success`,
       customerName: body.contact?.name,
       customerEmail: body.contact?.email,
-      description: `Invoice: ${ghlInvoiceId}`,
+      description: isSubscription ? `Subscription: ${ghlInvoiceId}` : `Invoice: ${ghlInvoiceId}`,
       merchantName: 'iPOSpays Payment',
+      // Save the card so renewals can be charged without the customer
+      requestCardToken: isSubscription,
     });
 
     if (hppResponse.information) {

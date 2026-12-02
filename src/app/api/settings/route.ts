@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import { PROVIDER_API_KEY } from '@/lib/ghl';
 
 export async function POST(request: Request) {
   try {
@@ -36,11 +37,11 @@ export async function POST(request: Request) {
       },
       body: JSON.stringify({
         live: {
-          apiKey: "internal-secret-key",
+          apiKey: PROVIDER_API_KEY,
           publishableKey: tpn
         },
         test: {
-          apiKey: "internal-secret-key",
+          apiKey: PROVIDER_API_KEY,
           publishableKey: tpn
         }
       }),

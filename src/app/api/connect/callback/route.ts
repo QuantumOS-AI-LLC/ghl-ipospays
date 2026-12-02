@@ -68,7 +68,7 @@ export async function GET(request: Request) {
       },
       body: JSON.stringify({
         name: "iPOSpays",
-        description: "Secure one-time payments via iPOSpays Hosted Payment Page",
+        description: "Secure one-time and recurring payments via iPOSpays",
         paymentsUrl: `${appUrl}/checkout`,
         queryUrl: `${appUrl}/api/payments/query`,
         imageUrl: `${appUrl}/logo.png`,

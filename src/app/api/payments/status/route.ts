@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
 import { findTransactionByIposRef } from '@/lib/transactions';
+import { activateSubscriptionFromPayment } from '@/lib/subscriptions';
 
 // Polled by the checkout iframe while the customer pays on the iPOSpays page in a separate
 // tab (Apple Pay / Google Pay only work there, not inside GHL's iframe). Returns
@@ -28,6 +29,9 @@ export async function GET(request: Request) {
         where: { id: tx.id },
         data: { status: 'SUCCESS', iposRrn: hppResp.rrn || 'N/A' },
       });
+      if (tx.mode === 'subscription') {
+        await activateSubscriptionFromPayment(tx.id).catch((err) => console.error('Subscription activation failed:', err));
+      }
       return NextResponse.json({ status: 'succeeded' });
     }
   } catch (err) {

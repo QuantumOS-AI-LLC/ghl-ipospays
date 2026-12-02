@@ -1,44 +1,145 @@
-export interface GhlWebhookPayload {
-  event: 'subscription.charged' | 'subscription.trialing' | 'subscription.active' | 'subscription.updated' | 'payment.captured';
+import prisma from '@/lib/db';
+
+const API = 'https://services.leadconnectorhq.com';
+
+// The apiKey we register with GHL in the provider config (settings route). GHL sends it back on
+// every queryUrl call, and our webhooks to GHL must include it. Set GHL_PROVIDER_API_KEY to a long
+// random value and re-save each location's settings to rotate it.
+export const PROVIDER_API_KEY = process.env.GHL_PROVIDER_API_KEY || 'internal-secret-key';
+
+export type GhlWebhookEvent =
+  | 'payment.captured'
+  | 'subscription.charged'
+  | 'subscription.trialing'
+  | 'subscription.active'
+  | 'subscription.updated';
+
+export interface GhlChargeSnapshot {
+  status: 'succeeded' | 'failed' | 'pending';
+  amount: number; // minor units (cents)
   chargeId: string;
-  ghlTransactionId: string;
+  chargedAt: number; // unix seconds
+}
+
+export interface GhlSubscriptionSnapshot {
+  id: string;
+  status: 'trialing' | 'active' | 'expired' | 'canceled' | 'unpaid' | 'pending';
+  trialEnd?: number;
+  createdAt: number; // unix seconds
+  nextCharge?: number; // unix seconds
+}
+
+export interface GhlWebhookPayload {
+  event: GhlWebhookEvent;
   locationId: string;
-  apiKey: string;
-  chargeSnapshot: {
-    status: 'succeeded' | 'failed' | 'pending';
-    amount: number; // minor units (cents)
-    chargeId: string;
-    chargedAt: number; // unix timestamp
-  };
+  apiKey?: string;
+  chargeId?: string;
+  ghlTransactionId?: string;
+  ghlSubscriptionId?: string;
+  chargeSnapshot?: GhlChargeSnapshot;
+  subscriptionSnapshot?: GhlSubscriptionSnapshot;
+}
+
+export interface Recurring {
+  interval: 'day' | 'week' | 'month' | 'year';
+  intervalCount: number;
+  totalCycles: number | null;
+  trialDays: number;
+}
+
+const INTERVALS = ['day', 'week', 'month', 'year'] as const;
+
+// Reads the recurring settings from a GHL price object. GHL has used both `recurring.interval`
+// and flat fields over time, so check the common shapes.
+export function parseRecurring(price: any): Recurring | null {
+  if (!price || typeof price !== 'object') return null;
+  const r = price.recurring ?? price;
+  const interval = String(r.interval ?? '').toLowerCase().replace(/s$/, '').replace(/ly$/, '');
+  const fixed = interval === 'dai' ? 'day' : interval;
+  if (!INTERVALS.includes(fixed as Recurring['interval'])) return null;
+  const count = Number(r.intervalCount ?? r.interval_count ?? 1) || 1;
+  const cycles = Number(price.totalCycles ?? r.totalCycles ?? 0) || null;
+  const trial = Number(price.trialPeriod ?? r.trialPeriod ?? 0) || 0;
+  return { interval: fixed as Recurring['interval'], intervalCount: count, totalCycles: cycles, trialDays: trial };
 }
 
 class GhlService {
-  private webhookUrl = 'https://backend.leadconnectorhq.com/payments/custom-provider/webhook';
+  private webhookUrl = `${API}/payments/custom-provider/webhook`;
 
   async sendWebhook(payload: GhlWebhookPayload) {
-    console.log(`Sending GHL Webhook: ${payload.event} for tx: ${payload.ghlTransactionId}`);
-    
+    const body = { ...payload, apiKey: payload.apiKey || PROVIDER_API_KEY };
+    console.log(`Sending GHL Webhook: ${body.event} (tx ${body.ghlTransactionId ?? '-'}, sub ${body.ghlSubscriptionId ?? '-'})`);
     try {
       const response = await fetch(this.webhookUrl, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
       });
-
       if (!response.ok) {
-        const error = await response.json();
-        console.error('GHL Webhook Error:', error);
+        console.error('GHL Webhook Error:', response.status, await response.text().catch(() => ''));
         return false;
       }
-
-      console.log('✅ GHL Webhook sent successfully');
       return true;
     } catch (err) {
       console.error('Failed to send GHL Webhook:', err);
       return false;
     }
+  }
+
+  // Location access token, refreshed when GHL rejects it (tokens last about a day).
+  async accessToken(merchantId: string, forceRefresh = false): Promise<string | null> {
+    const m = await prisma.merchantIntegration.findUnique({ where: { id: merchantId } });
+    if (!m) return null;
+    if (m.ghlAccessToken && !forceRefresh) return m.ghlAccessToken;
+    if (!m.ghlRefreshToken) return m.ghlAccessToken ?? null;
+
+    const res = await fetch(`${API}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.GHL_CLIENT_ID || '',
+        client_secret: process.env.GHL_CLIENT_SECRET || '',
+        grant_type: 'refresh_token',
+        refresh_token: m.ghlRefreshToken,
+        user_type: 'Location',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
+      console.error('GHL token refresh failed:', res.status, data?.message ?? data?.error);
+      return null;
+    }
+    await prisma.merchantIntegration.update({
+      where: { id: m.id },
+      data: { ghlAccessToken: data.access_token, ghlRefreshToken: data.refresh_token ?? m.ghlRefreshToken },
+    });
+    return data.access_token;
+  }
+
+  private async apiGet(merchantId: string, path: string, version = '2021-07-28') {
+    for (const refresh of [false, true]) {
+      const token = await this.accessToken(merchantId, refresh);
+      if (!token) return null;
+      const res = await fetch(`${API}${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Version: version, Accept: 'application/json' },
+      });
+      if (res.status === 401 && !refresh) continue;
+      if (!res.ok) {
+        console.error(`GHL GET ${path} failed:`, res.status, await res.text().catch(() => ''));
+        return null;
+      }
+      return res.json();
+    }
+    return null;
+  }
+
+  // Billing interval for a recurring price (needs the products/prices.readonly scope).
+  async priceRecurring(merchantId: string, locationId: string, productId: string, priceId: string) {
+    const data = await this.apiGet(
+      merchantId,
+      `/products/${encodeURIComponent(productId)}/price/${encodeURIComponent(priceId)}?locationId=${encodeURIComponent(locationId)}`,
+    );
+    return parseRecurring(data?.price ?? data);
   }
 }
 
