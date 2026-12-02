@@ -54,6 +54,14 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - Manual subscriptions need the app-level capability `supportsSubscriptionSchedules`
   (`PUT /payments/custom-provider/capabilities`), else GHL answers "Marketplace payment does not
   support subscription schedules". Saving the settings page turns it on (event `ghl.capabilities`).
+- One-time payments (invoices): the checkout shows an unticked "Save this card" box (only when GHL
+  sends a contact). Ticking it re-creates the iPOSpays page with `requestCardToken`, and the card is
+  saved to the contact after payment (event `card.saved` "(from a payment)"). Without consent no
+  token is requested. Subscriptions always save the card; the checkout says so. Recurring invoices with auto-pay
+  on "Customer Card" need this: the first invoice is paid by hand, later ones charge that card.
+  Not yet confirmed that GHL picks the saved card up for the next invoice.
+  `checkout.started` events keep the full GHL payload (`data.ghlPayload`, contact reduced to its
+  keys) to look for a recurring/auto-pay flag that could pre-select saving the card.
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.

@@ -14,15 +14,25 @@ function CheckoutContent() {
   const [done, setDone] = useState(false);
   // GHL "add card on file": save the card without charging it
   const [setupMode, setSetupMode] = useState(false);
+  // Card storage needs the customer's consent: subscriptions say so up front, one-time payments
+  // (invoices) offer an unticked "save my card" box. Ticking it re-creates the iPOSpays page with
+  // a card-token request.
+  const [subscriptionMode, setSubscriptionMode] = useState(false);
+  const [canSaveCard, setCanSaveCard] = useState(false);
+  const [saveCard, setSaveCard] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const lastProps = useRef<unknown>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const initiateHpp = useCallback(async (props: any) => {
+  const initiateHpp = useCallback(async (props: any, quiet = false) => {
     lastProps.current = props;
     try {
-      setLoading(true);
+      if (quiet) setPreparing(true);
+      else {
+        setLoading(true);
+        setHpp(null);
+      }
       setError(null);
-      setHpp(null);
       setWaiting(false);
       const res = await fetch('/api/payments/initiate-hpp', {
         method: 'POST',
@@ -45,8 +55,15 @@ function CheckoutContent() {
     } catch (err) {
       setError('Network error. Please try again.');
       setLoading(false);
+    } finally {
+      setPreparing(false);
     }
   }, []);
+
+  const toggleSaveCard = (checked: boolean) => {
+    setSaveCard(checked);
+    if (lastProps.current) initiateHpp({ ...(lastProps.current as object), saveCard: checked }, true);
+  };
 
   const pollStatus = useCallback((ref: string, startedAt: number) => {
     const check = () => {
@@ -85,7 +102,7 @@ function CheckoutContent() {
   }, []);
 
   const openCheckout = () => {
-    if (!hpp) return;
+    if (!hpp || preparing) return;
     // Must run directly from the tap so the browser allows the new tab
     const win = window.open(hpp.url, '_blank');
     if (!win) {
@@ -119,9 +136,13 @@ function CheckoutContent() {
       }
 
       if (data.type === 'payment_initiate_props') {
+        const isSub = data.mode === 'subscription';
         setSetupMode(false);
+        setSubscriptionMode(isSub);
+        setCanSaveCard(!isSub && !!data.contact?.id);
+        setSaveCard(false);
         setAmount(data.amount);
-        initiateHpp(data);
+        initiateHpp({ ...data, saveCard: false });
       }
 
       if (data.type === 'setup_initiate_props') {
@@ -177,9 +198,26 @@ function CheckoutContent() {
                     : 'Finish paying in the new tab. This page will update automatically when your payment goes through.'
                   : setupMode
                     ? 'Your card is verified and saved securely for future payments. You will not be charged now.'
-                    : 'Pay securely with Apple Pay, Google Pay or card. The secure checkout opens in a new tab.'}
+                    : subscriptionMode
+                      ? 'This is a recurring payment: your card will be saved securely and charged automatically each billing period until the subscription is cancelled. The secure checkout opens in a new tab.'
+                      : 'Pay securely with Apple Pay, Google Pay or card. The secure checkout opens in a new tab.'}
               </p>
             </div>
+            {canSaveCard && !waiting && (
+              <label className="flex items-start gap-3 text-left text-sm text-slate-600 bg-slate-50 rounded-xl p-3 border border-slate-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={saveCard}
+                  disabled={preparing}
+                  onChange={(e) => toggleSaveCard(e.target.checked)}
+                />
+                <span>
+                  Save this card securely for future payments, including automatic payment of future
+                  invoices from this business. You can ask the business to remove it at any time.
+                </span>
+              </label>
+            )}
             {waiting && (
               <div className="flex justify-center">
                 <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
@@ -187,9 +225,10 @@ function CheckoutContent() {
             )}
             <button
               onClick={openCheckout}
-              className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition-all"
+              disabled={preparing}
+              className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition-all disabled:opacity-60"
             >
-              {waiting ? 'Reopen secure checkout' : 'Continue to secure checkout'}
+              {preparing ? 'Updating…' : waiting ? 'Reopen secure checkout' : 'Continue to secure checkout'}
             </button>
             <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 flex items-center justify-center gap-3">
               <svg className="w-5 h-5 text-slate-400" fill="currentColor" viewBox="0 0 20 20">

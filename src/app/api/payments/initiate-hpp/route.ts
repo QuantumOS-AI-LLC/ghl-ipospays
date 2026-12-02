@@ -72,21 +72,28 @@ export async function POST(request: Request) {
       customerEmail: body.contact?.email,
       description: isSubscription ? `Subscription: ${ghlInvoiceId}` : `Invoice: ${ghlInvoiceId}`,
       merchantName: 'iPOSpays Payment',
-      // Save the card so renewals can be charged without the customer
-      requestCardToken: isSubscription,
+      // Subscriptions need the card for renewals (the checkout tells the customer). One-time
+      // payments save it only if the customer ticked "save this card" and we know the contact.
+      requestCardToken: isSubscription || (body.saveCard === true && !!body.contact?.id),
     });
 
     await logEvent({
       type: 'checkout.started',
       ok: !!hppResponse.information,
       message: hppResponse.information
-        ? `${isSubscription ? 'subscription' : 'payment'} $${amount}${isSubscription ? ' (card will be saved)' : ''}`
+        ? `${isSubscription ? 'subscription' : 'payment'} $${amount}${isSubscription || body.saveCard === true ? ' (card will be saved)' : ''}`
         : `iPOSpays did not create the payment page: ${hppResponse.message || JSON.stringify(hppResponse).slice(0, 300)}`,
       locationId: locationId,
       transactionId: tx.id,
       ghlTransactionId: transactionId,
       ghlSubscriptionId: isSubscription ? String(body.subscriptionId) : null,
-      data: { mode: body.mode, amount, currency: body.currency, orderId: body.orderId, invoiceId: body.invoiceId, contactId: body.contact?.id, productDetails: body.productDetails },
+      data: {
+        mode: body.mode, saveCard: body.saveCard === true, amount, currency: body.currency,
+        orderId: body.orderId, invoiceId: body.invoiceId, contactId: body.contact?.id,
+        productDetails: body.productDetails,
+        // Everything else GHL sent (e.g. a recurring / auto-pay flag), contact reduced to its keys
+        ghlPayload: { ...body, contact: body.contact ? Object.keys(body.contact) : undefined, productDetails: undefined },
+      },
     });
 
     if (hppResponse.information) {
