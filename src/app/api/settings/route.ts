@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
-import { PROVIDER_API_KEY } from '@/lib/ghl';
+import ghlService, { PROVIDER_API_KEY } from '@/lib/ghl';
 
 export async function POST(request: Request) {
   try {
@@ -28,30 +28,35 @@ export async function POST(request: Request) {
     // 2. FINAL STEP: Tell GHL that the provider is now CONNECTED and configured
     // We use the iPOSpays TPN as the publishableKey for simplicity in this test
     console.log(`Connecting config for location: ${locationId}...`);
-    const connectResponse = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/connect?locationId=${locationId}`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${merchant.ghlAccessToken}`,
-        'Version': '2021-07-28',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        live: {
-          apiKey: PROVIDER_API_KEY,
-          publishableKey: tpn
+    // GHL access tokens expire after about a day: use the stored one, and refresh it once if
+    // GHL rejects it ("Invalid JWT").
+    const connect = (token: string) =>
+      fetch(`https://services.leadconnectorhq.com/payments/custom-provider/connect?locationId=${locationId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Version': '2021-07-28',
+          'Content-Type': 'application/json',
         },
-        test: {
-          apiKey: PROVIDER_API_KEY,
-          publishableKey: tpn
-        }
-      }),
-    });
+        body: JSON.stringify({
+          live: { apiKey: PROVIDER_API_KEY, publishableKey: tpn },
+          test: { apiKey: PROVIDER_API_KEY, publishableKey: tpn },
+        }),
+      });
+
+    let connectResponse = await connect((await ghlService.accessToken(merchant.id)) || '');
+    if (connectResponse.status === 401) {
+      const fresh = await ghlService.accessToken(merchant.id, true);
+      if (fresh) connectResponse = await connect(fresh);
+    }
 
     const connectData = await connectResponse.json();
     if (!connectResponse.ok) {
       console.error('Failed to connect config in GHL:', connectData);
       return NextResponse.json({ 
-        error: 'Saved in DB, but failed to notify HighLevel. Check permissions.',
+        error: connectResponse.status === 401
+          ? 'Saved, but HighLevel rejected the app login. Reconnect the app to this location, then save again.'
+          : 'Saved in DB, but failed to notify HighLevel. Check permissions.',
         details: connectData 
       }, { status: 500 });
     }
