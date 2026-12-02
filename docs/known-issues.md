@@ -51,6 +51,9 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   `transactionType: 2`, `amount: "0"`, per docs.ipospays.com/hosted-payment-page/apidocs) and
   saves the returned card token as a `PaymentMethod`. Manual subscriptions from a contact then go
   through `create_subscription` with that card.
+- Manual subscriptions need the app-level capability `supportsSubscriptionSchedules`
+  (`PUT /payments/custom-provider/capabilities`), else GHL answers "Marketplace payment does not
+  support subscription schedules". Saving the settings page turns it on (event `ghl.capabilities`).
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
