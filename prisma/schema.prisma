@@ -20,6 +20,8 @@ model MerchantIntegration {
   updatedAt           DateTime @updatedAt
   
   transactions        Transaction[]
+  paymentMethods      PaymentMethod[]
+  subscriptions       Subscription[]
 }
 
 model Transaction {
@@ -33,6 +35,61 @@ model Transaction {
   amount              Float      
   currency            String   @default("USD")
   status              String   @default("PENDING") 
+  // "payment" (one-time), "subscription" (first payment of a subscription) or "renewal"
+  mode                String?
+  ghlSubscriptionId   String?
+  ghlContactId        String?
+  // GHL productDetails from payment_initiate_props, used to read the subscription interval
+  productDetails      Json?
+  subscriptionId      String?
+  subscription        Subscription? @relation(fields: [subscriptionId], references: [id])
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
+
+  @@index([ghlSubscriptionId])
+}
+
+// A card saved at iPOSpays (card token) for a GHL contact. Card numbers are never stored here.
+model PaymentMethod {
+  id                  String   @id @default(uuid())
+  merchantId          String
+  merchant            MerchantIntegration @relation(fields: [merchantId], references: [id])
+  ghlContactId        String
+  cardToken           String
+  cardType            String?
+  last4               String?
+  expiry              String?   // MM/YY when iPOSpays returns it
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  subscriptions       Subscription[]
+
+  @@unique([merchantId, cardToken])
+  @@index([merchantId, ghlContactId])
+}
+
+// A recurring schedule that this app runs: GHL does not charge custom-provider subscriptions itself.
+model Subscription {
+  id                  String   @id @default(uuid())
+  merchantId          String
+  merchant            MerchantIntegration @relation(fields: [merchantId], references: [id])
+  ghlSubscriptionId   String   @unique
+  ghlContactId        String?
+  paymentMethodId     String
+  paymentMethod       PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  amount              Float     // recurring amount in dollars
+  currency            String   @default("USD")
+  interval            String    // day | week | month | year
+  intervalCount       Int      @default(1)
+  totalCycles         Int?      // null = until cancelled
+  cyclesCharged       Int      @default(0)
+  // active | trialing | unpaid | canceled | expired
+  status              String   @default("active")
+  nextChargeAt        DateTime
+  failedAttempts      Int      @default(0)
+  lastError           String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  transactions        Transaction[]
+
+  @@index([status, nextChargeAt])
 }

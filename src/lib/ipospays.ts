@@ -8,6 +8,25 @@ interface IposTransactionResponse {
   errorMsg?: string;
 }
 
+// iPOSpays wraps hosted-page results in iposhpresponse / iposHPResponse depending on the endpoint.
+export function unwrapHp(body: any): any {
+  if (!body || typeof body !== 'object') return body;
+  return body.iposhpresponse ?? body.iposHPResponse ?? body.IposHPResponse ?? body;
+}
+
+// Card details a successful hosted-page payment returns (token is a vault reference, not card data).
+export function savedCardFrom(statusData: any) {
+  const hp = unwrapHp(statusData);
+  const token = hp?.cardToken;
+  if (!token || token === 'none') return null;
+  return {
+    cardToken: String(token),
+    cardType: hp?.cardType ? String(hp.cardType) : null,
+    last4: hp?.cardLast4Digit ? String(hp.cardLast4Digit).slice(-4) : null,
+    expiry: hp?.cardExpiry || hp?.expiryDate ? String(hp.cardExpiry || hp.expiryDate) : null,
+  };
+}
+
 class IposPaysService {
   private apiKey: string;
   private secretKey: string;
@@ -121,6 +140,8 @@ class IposPaysService {
     merchantName?: string;
     description?: string;
     authToken?: string;
+    // Ask iPOSpays to save the card and return a reusable token (needed for subscriptions)
+    requestCardToken?: boolean;
   }) {
     const token = params.authToken || await this.getAuthToken();
 
@@ -137,6 +158,7 @@ class IposPaysService {
         tipsInputPrompt: false,
         calculateTax: false,
         calculateFee: false,
+        requestCardToken: !!params.requestCardToken,
       },
       notificationOption: {
         notifyBySMS: false,
@@ -153,6 +175,7 @@ class IposPaysService {
         eReceipt: false,
         customerName: this.sanitizeName(params.customerName),
         customerEmail: this.sanitizeEmail(params.customerEmail),
+        requestCardToken: !!params.requestCardToken,
       },
       personalization: {
         merchantName: params.merchantName || 'iPOSpays Payment',
@@ -209,6 +232,93 @@ class IposPaysService {
 
     const data = await response.json();
     return data;
+  }
+
+  /**
+   * Token for iPOS Transact (saved-card charges). Uses IPOSPAYS_API_KEY + IPOSPAYS_SECRET_KEY when
+   * set (sent as headers, as iPOSpays' authenticate-token expects), otherwise the merchant's token.
+   */
+  private transactToken: { value: string; expiresAt: number } | null = null;
+
+  async getTransactToken(fallback?: string | null): Promise<string> {
+    if (this.apiKey && this.secretKey) {
+      if (this.transactToken && this.transactToken.expiresAt > Date.now() + 120_000) {
+        return this.transactToken.value;
+      }
+      const res = await fetch(this.authUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apiKey: this.apiKey,
+          secretKey: this.secretKey,
+          TokenExpiryMinutes: '720',
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      const tok = data?.token ?? data?.data?.token;
+      if (!res.ok || !tok) throw new Error(`iPOSpays authentication failed (${res.status})`);
+      this.transactToken = { value: tok, expiresAt: Date.now() + 720 * 60_000 };
+      return tok;
+    }
+    const tok = fallback || this.directToken;
+    if (!tok) throw new Error('No iPOSpays credentials for saved-card charges (set IPOSPAYS_API_KEY and IPOSPAYS_SECRET_KEY)');
+    return tok;
+  }
+
+  /**
+   * Charges a card token saved by an earlier hosted-page payment (no customer present).
+   * Returns approved=true only for iPOSpays responseCode 200.
+   */
+  async chargeCardToken(params: {
+    tpn: string;
+    amountCents: number;
+    txRefId: string;
+    cardToken: string;
+    authToken?: string | null;
+    customerName?: string;
+    customerEmail?: string;
+  }) {
+    const token = await this.getTransactToken(params.authToken);
+    const payload = {
+      merchantAuthentication: {
+        merchantId: params.tpn.toString(),
+        transactionReferenceId: toIposRef(params.txRefId),
+      },
+      transactionRequest: {
+        transactionType: 1, // Sale
+        amount: String(Math.round(params.amountCents)),
+        cardToken: params.cardToken,
+        applySteamSettingTipFeeTax: false,
+      },
+      preferences: {
+        eReceipt: !!params.customerEmail,
+        customerName: params.customerName ? this.sanitizeName(params.customerName) : '',
+        customerEmail: this.sanitizeEmail(params.customerEmail),
+        customerMobile: '',
+        requestCardToken: false,
+      },
+    };
+
+    const response = await fetch(`${this.baseUrl}/iposTransact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', token },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    const hp = unwrapHp(data);
+    const errors = Array.isArray(data?.errors) && data.errors.length
+      ? data.errors.map((e: any) => [e.field, e.message].filter(Boolean).join(': ')).join('; ')
+      : undefined;
+    const approved = response.ok && !errors && Number(hp?.responseCode) === 200;
+    return {
+      approved,
+      httpStatus: response.status,
+      responseCode: hp?.responseCode,
+      message: errors || hp?.errResponseMessage || hp?.responseMessage || (approved ? 'Approved' : 'Declined'),
+      rrn: hp?.rrn as string | undefined,
+      transactionId: hp?.transactionId as string | undefined,
+      amountCents: Number(hp?.totalAmount ?? hp?.amount ?? params.amountCents),
+    };
   }
 
   async processSale(params: {
