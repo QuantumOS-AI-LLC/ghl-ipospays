@@ -21,6 +21,7 @@ function CheckoutContent() {
   const [canSaveCard, setCanSaveCard] = useState(false);
   const [saveCard, setSaveCard] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const [autoPayInvoice, setAutoPayInvoice] = useState(false);
   const lastProps = useRef<unknown>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -47,6 +48,11 @@ function CheckoutContent() {
           sessionStorage.setItem('iposRef', data.ref);
         } catch {}
         setHpp({ url: data.url, ref: data.ref });
+        // Auto-pay invoices always save the card: show a notice instead of the box
+        if (data.autoPay) {
+          setAutoPayInvoice(true);
+          setCanSaveCard(false);
+        }
         setLoading(false);
       } else {
         setError(data.error || 'Failed to initiate payment.');
@@ -141,8 +147,10 @@ function CheckoutContent() {
         setSubscriptionMode(isSub);
         setCanSaveCard(!isSub && !!data.contact?.id);
         setSaveCard(false);
+        setAutoPayInvoice(false);
         setAmount(data.amount);
-        initiateHpp({ ...data, saveCard: false });
+        // No saveCard yet: the server checks whether this invoice has auto-pay
+        initiateHpp(data);
       }
 
       if (data.type === 'setup_initiate_props') {
@@ -200,6 +208,8 @@ function CheckoutContent() {
                     ? 'Your card is verified and saved securely for future payments. You will not be charged now.'
                     : subscriptionMode
                       ? 'This is a recurring payment: your card will be saved securely and charged automatically each billing period until the subscription is cancelled. The secure checkout opens in a new tab.'
+                      : autoPayInvoice
+                        ? 'This invoice is set up for automatic payment: your card will be saved securely and future invoices in this series will be charged to it automatically. The secure checkout opens in a new tab.'
                       : 'Pay securely with Apple Pay, Google Pay or card. The secure checkout opens in a new tab.'}
               </p>
             </div>
