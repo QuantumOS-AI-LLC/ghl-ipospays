@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   
   // Scopes required for custom payment provider
   // products/prices.readonly lets us read a subscription's billing interval
-  const scopes = 'payments/custom-provider.write payments/custom-provider.readonly products.readonly products/prices.readonly';
+  const scopes = 'payments/custom-provider.write payments/custom-provider.readonly products/prices.readonly';
   
   const authUrl = `https://marketplace.gohighlevel.com/oauth/chooselocation?response_type=code&redirect_uri=${encodeURIComponent(redirectUri || '')}&client_id=${clientId}&scope=${encodeURIComponent(scopes)}`;
 
