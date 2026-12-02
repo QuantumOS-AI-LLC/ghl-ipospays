@@ -209,7 +209,7 @@ async function handleVerify(ghlTransactionId: string, chargeId?: string) {
 
   // Otherwise, poll iPOSpays for the latest status
   try {
-    const statusData = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id);
+    const statusData = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
     const hppResp = statusData.iposHPResponse;
 
     if (hppResp && (hppResp.responseCode === '200' || hppResp.responseCode === 200)) {

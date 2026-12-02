@@ -83,7 +83,7 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
     return existing;
   }
 
-  const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id);
+  const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
   const card = savedCardFrom(status?.iposHPResponse ?? status);
   if (!card) {
     console.error(`Subscription ${tx.ghlSubscriptionId}: iPOSpays returned no card token, renewals cannot be charged. Is tokenization enabled for this TPN?`);
@@ -149,7 +149,7 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
 export async function saveCardFromSetup(txId: string): Promise<PaymentMethod | null> {
   const tx = await prisma.transaction.findUnique({ where: { id: txId }, include: { merchant: true } });
   if (!tx || tx.mode !== 'setup' || tx.status !== 'SUCCESS') return null;
-  const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id);
+  const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
   const card = savedCardFrom(status?.iposHPResponse ?? status);
   if (!card || !tx.ghlContactId) {
     await logEvent({

@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   // The iPOSpays webhook normally updates the record; ask iPOSpays directly in case it
   // hasn't arrived yet. Only a 200 is trusted as a success.
   try {
-    const statusData = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id);
+    const statusData = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
     const hppResp = statusData?.iposHPResponse;
 
     if (hppResp && (hppResp.responseCode === '200' || hppResp.responseCode === 200)) {

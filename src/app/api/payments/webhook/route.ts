@@ -32,18 +32,22 @@ export async function POST(request: Request) {
 
     // This endpoint is public, so never trust a "paid" claim on its own: confirm with iPOSpays.
     let isSuccess = false;
+    let check: any = null;
     if (claimedSuccess) {
       try {
-        const confirmed = unwrapHp(await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id));
+        const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
+        const confirmed = unwrapHp(status);
+        check = { httpStatus: status?.httpStatus, responseCode: confirmed?.responseCode, message: confirmed?.responseMessage || confirmed?.errResponseMessage || status?.message };
         isSuccess = Number(confirmed?.responseCode) === 200;
-      } catch (err) {
+      } catch (err: any) {
         console.error('Could not confirm webhook with iPOSpays:', err);
+        check = { error: err?.message };
       }
       await logEvent({
         type: 'ipos.webhook', ok: isSuccess,
         message: isSuccess ? 'iPOSpays reported paid; confirmed' : 'iPOSpays webhook claimed paid but the status check did not confirm it',
         locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlTransactionId: tx.ghlTransactionId, ghlSubscriptionId: tx.ghlSubscriptionId,
-        data: { responseCode, rrn },
+        data: { responseCode, rrn, statusCheck: check },
       });
       if (!isSuccess) {
         console.warn(`Webhook for ${rawTxId} claimed success but iPOSpays does not confirm it; leaving it pending`);

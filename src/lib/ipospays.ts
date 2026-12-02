@@ -211,7 +211,13 @@ class IposPaysService {
     customerName?: string;
     authToken?: string;
   }) {
-    const token = params.authToken || await this.getAuthToken();
+    // The v3 endpoint wants the token made from the API key + secret (the old merchant token is
+    // refused with 401), so try that first and fall back to the merchant token.
+    const tokens: string[] = [];
+    if (this.apiKey && this.secretKey) {
+      try { tokens.push(await this.getTransactToken()); } catch {}
+    }
+    for (const t of [params.authToken, this.directToken]) if (t && !tokens.includes(t)) tokens.push(t);
     const payload = {
       merchantAuthentication: {
         merchantId: params.tpn.toString(),
@@ -247,13 +253,18 @@ class IposPaysService {
         description: 'Save card for future payments',
       },
     };
-    const response = await fetch('https://payment.ipospays.com/api/v3/external-payment-transaction/card-validation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', token },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    return { httpStatus: response.status, ...data };
+    let result: any = { httpStatus: 0, message: 'No iPOSpays credentials (set IPOSPAYS_API_KEY and IPOSPAYS_SECRET_KEY)' };
+    for (const token of tokens) {
+      const response = await fetch('https://payment.ipospays.com/api/v3/external-payment-transaction/card-validation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', token },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      result = { httpStatus: response.status, ...data };
+      if (response.status !== 401 && response.status !== 403) break;
+    }
+    return result;
   }
 
   private sanitizeName(name?: string): string {
@@ -275,21 +286,31 @@ class IposPaysService {
    * HPP: queryPaymentStatus API
    * Checks the status of a payment.
    */
-  async queryPaymentStatus(tpn: string, txRefId: string) {
-    const token = await this.getAuthToken();
+  async queryPaymentStatus(tpn: string, txRefId: string, merchantToken?: string | null) {
+    // iPOSpays' status API reads the merchant's Ecom token from the Authorization header (the
+    // old code only sent a "token" header, so every lookup failed). Send both, and fall back to
+    // the API-key token if the merchant token is refused.
+    const url = `${this.hppQueryUrl}/queryPaymentStatus?tpn=${encodeURIComponent(tpn)}&transactionReferenceId=${toIposRef(txRefId)}`;
+    const candidates: string[] = [];
+    const first = merchantToken || this.directToken || (this.apiKey ? '' : await this.getAuthToken());
+    if (first) candidates.push(first);
+    if (this.apiKey && this.secretKey) {
+      try {
+        const t = await this.getTransactToken();
+        if (!candidates.includes(t)) candidates.push(t);
+      } catch {}
+    }
 
-    const response = await fetch(
-      `${this.hppQueryUrl}/queryPaymentStatus?tpn=${tpn}&transactionReferenceId=${toIposRef(txRefId)}`,
-      {
-        method: 'GET',
-        headers: {
-          'token': token, // Raw token per sample curl
-        },
-      }
-    );
-
-    const data = await response.json();
-    return data;
+    let last: { httpStatus: number; body: any } = { httpStatus: 0, body: null };
+    for (const tok of candidates) {
+      const response = await fetch(url, { method: 'GET', headers: { Authorization: tok, token: tok } });
+      const body = await response.json().catch(() => ({}));
+      last = { httpStatus: response.status, body };
+      if (response.status !== 401 && response.status !== 403) break;
+    }
+    const hp = unwrapHp(last.body);
+    // Callers read .iposHPResponse; iPOSpays may name it iposhpresponse
+    return { ...(last.body || {}), iposHPResponse: hp, httpStatus: last.httpStatus };
   }
 
   /**
