@@ -25,6 +25,11 @@ function SuccessContent() {
     console.log('HPP Callback Params:', Object.fromEntries(searchParams.entries()));
     const topLevel = window.parent === window;
     setInOwnTab(topLevel);
+    // In the separate checkout tab, try to close it so the customer is back on the invoice
+    // (browsers only allow this for tabs opened by script, which ours is).
+    if (topLevel && window.opener) {
+      setTimeout(() => { try { window.close(); } catch {} }, 2500);
+    }
 
     if (responseCode === '200' || responseMessage?.toLowerCase() === 'successful') {
       setStatus('success');
