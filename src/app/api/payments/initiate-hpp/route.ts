@@ -29,6 +29,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Merchant not configured or TPN missing' }, { status: 400 });
     }
 
+    // GHL "add card on file" (setup_initiate_props): save the card with a $0 validation, no charge
+    if (body.mode === 'setup') {
+      return await startCardSetup(body, tpn);
+    }
+
     // 2. Create/Update transaction record
     const tx = await prisma.transaction.create({
       data: {
@@ -100,4 +105,52 @@ export async function POST(request: Request) {
     console.error('Initiate HPP Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
+}
+
+async function startCardSetup(body: any, tpn: string) {
+  const locationId = body.locationId || 'default-test';
+  if (!tpn) return NextResponse.json({ error: 'Merchant not configured or TPN missing' }, { status: 400 });
+  if (!body.contact?.id) return NextResponse.json({ error: 'Missing contact for saving a card' }, { status: 400 });
+
+  const merchant = await prisma.merchantIntegration.upsert({
+    where: { ghlLocationId: locationId },
+    update: {},
+    create: { ghlLocationId: locationId, iposTpn: tpn },
+  });
+  const tx = await prisma.transaction.create({
+    data: {
+      merchantId: merchant.id,
+      ghlInvoiceId: 'N/A',
+      ghlContactId: body.contact.id,
+      mode: 'setup',
+      amount: 0,
+      currency: body.currency || 'USD',
+      status: 'PENDING',
+    },
+  });
+
+  const res = await ipospays.getCardValidationPage({
+    tpn,
+    txRefId: tx.id,
+    returnUrl: `${process.env.NEXT_PUBLIC_APP_URL}/checkout/success`,
+    customerName: body.contact?.name,
+    customerEmail: body.contact?.email,
+    authToken: merchant.iposAuthToken || process.env.IPOSPAYS_AUTH_TOKEN,
+  });
+  const url: string | undefined = res?.information ?? res?.data?.information;
+
+  await logEvent({
+    type: 'checkout.started',
+    ok: !!url,
+    message: url ? 'save card (no charge)' : `iPOSpays did not create the save-card page (HTTP ${res?.httpStatus}): ${res?.message || JSON.stringify(res).slice(0, 300)}`,
+    locationId,
+    transactionId: tx.id,
+    data: { mode: 'setup', contactId: body.contact.id, response: url ? undefined : res },
+  });
+
+  if (!url) {
+    await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'FAILED' } });
+    return NextResponse.json({ error: res?.message || 'Failed to start card setup' }, { status: 500 });
+  }
+  return NextResponse.json({ url, ref: toIposRef(tx.id), mode: 'setup' });
 }
