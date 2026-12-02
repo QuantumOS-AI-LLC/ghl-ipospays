@@ -4,6 +4,7 @@ import ghlService from '@/lib/ghl';
 import { findTransactionByIposRef } from '@/lib/transactions';
 import ipospays, { unwrapHp } from '@/lib/ipospays';
 import { activateSubscriptionFromPayment } from '@/lib/subscriptions';
+import { logEvent } from '@/lib/events';
 
 export async function POST(request: Request) {
   try {
@@ -38,6 +39,12 @@ export async function POST(request: Request) {
       } catch (err) {
         console.error('Could not confirm webhook with iPOSpays:', err);
       }
+      await logEvent({
+        type: 'ipos.webhook', ok: isSuccess,
+        message: isSuccess ? 'iPOSpays reported paid; confirmed' : 'iPOSpays webhook claimed paid but the status check did not confirm it',
+        locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlTransactionId: tx.ghlTransactionId, ghlSubscriptionId: tx.ghlSubscriptionId,
+        data: { responseCode, rrn },
+      });
       if (!isSuccess) {
         console.warn(`Webhook for ${rawTxId} claimed success but iPOSpays does not confirm it; leaving it pending`);
         return NextResponse.json({ success: true });
@@ -84,6 +91,11 @@ export async function POST(request: Request) {
       await prisma.transaction.update({
         where: { id: tx.id },
         data: { status: 'FAILED' }
+      });
+      await logEvent({
+        type: 'ipos.webhook', ok: false, message: `iPOSpays reported the payment failed (code ${responseCode})`,
+        locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlTransactionId: tx.ghlTransactionId, ghlSubscriptionId: tx.ghlSubscriptionId,
+        data: { responseCode, message: data.transactionResponse?.responseMessage ?? data.responseMessage },
       });
       console.log(`❌ Webhook reported failure for tx: ${tx.id}`);
     }

@@ -1,4 +1,5 @@
 import prisma from '@/lib/db';
+import { logEvent } from '@/lib/events';
 
 const API = 'https://services.leadconnectorhq.com';
 
@@ -75,13 +76,24 @@ class GhlService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+      const text = await response.text().catch(() => '');
+      await logEvent({
+        type: 'ghl.webhook',
+        ok: response.ok,
+        message: `${body.event} -> HTTP ${response.status}${response.ok ? '' : `: ${text.slice(0, 300)}`}`,
+        locationId: body.locationId,
+        ghlTransactionId: body.ghlTransactionId,
+        ghlSubscriptionId: body.ghlSubscriptionId,
+        data: { event: body.event, chargeId: body.chargeId, chargeSnapshot: body.chargeSnapshot, subscriptionSnapshot: body.subscriptionSnapshot },
+      });
       if (!response.ok) {
-        console.error('GHL Webhook Error:', response.status, await response.text().catch(() => ''));
+        console.error('GHL Webhook Error:', response.status, text);
         return false;
       }
       return true;
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to send GHL Webhook:', err);
+      await logEvent({ type: 'ghl.webhook', ok: false, message: `${body.event}: ${err?.message}`, locationId: body.locationId, ghlSubscriptionId: body.ghlSubscriptionId });
       return false;
     }
   }
@@ -107,6 +119,7 @@ class GhlService {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.access_token) {
       console.error('GHL token refresh failed:', res.status, data?.message ?? data?.error);
+      await logEvent({ type: 'ghl.token_refresh', ok: false, message: `HTTP ${res.status}: ${data?.message ?? data?.error ?? ''}`, locationId: m.ghlLocationId });
       return null;
     }
     await prisma.merchantIntegration.update({

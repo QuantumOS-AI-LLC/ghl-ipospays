@@ -1,6 +1,7 @@
 import prisma from '@/lib/db';
 import ipospays, { savedCardFrom } from '@/lib/ipospays';
 import ghlService, { GhlSubscriptionSnapshot, parseRecurring, Recurring } from '@/lib/ghl';
+import { logEvent } from '@/lib/events';
 import type { Subscription, PaymentMethod, MerchantIntegration } from '@prisma/client';
 
 // GHL does not run billing for custom payment providers, so this module keeps the schedule:
@@ -86,6 +87,12 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
   const card = savedCardFrom(status?.iposHPResponse ?? status);
   if (!card) {
     console.error(`Subscription ${tx.ghlSubscriptionId}: iPOSpays returned no card token, renewals cannot be charged. Is tokenization enabled for this TPN?`);
+    await logEvent({
+      type: 'card.missing', ok: false,
+      message: 'iPOSpays returned no card token after the first payment; renewals cannot be charged (is tokenization enabled on the TPN?)',
+      locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlTransactionId: tx.ghlTransactionId, ghlSubscriptionId: tx.ghlSubscriptionId,
+      data: { hasStatus: !!status, statusKeys: Object.keys((status?.iposHPResponse ?? status) || {}) },
+    });
     return null;
   }
   const pm = await savePaymentMethod(tx.merchantId, tx.ghlContactId || 'unknown', card);
@@ -98,6 +105,12 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
   }
   if (!recurring) {
     console.error(`Subscription ${tx.ghlSubscriptionId}: could not read the billing interval, defaulting to monthly. Check the products/prices.readonly scope.`);
+    await logEvent({
+      type: 'subscription.interval_default', ok: false,
+      message: 'Could not read the billing interval; defaulted to monthly',
+      locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlSubscriptionId: tx.ghlSubscriptionId,
+      data: { productDetails: tx.productDetails },
+    });
     recurring = { interval: 'month', intervalCount: 1, totalCycles: null, trialDays: 0 };
   }
 
@@ -121,6 +134,13 @@ export async function activateSubscriptionFromPayment(txId: string): Promise<Sub
     },
   });
   await prisma.transaction.update({ where: { id: tx.id }, data: { subscriptionId: sub.id } });
+  await logEvent({
+    type: 'subscription.created',
+    message: `$${amount} every ${recurring.intervalCount} ${recurring.interval}(s); card ${card.cardType ?? ''} ****${card.last4 ?? '????'} saved; next charge ${sub.nextChargeAt.toISOString()}`,
+    locationId: tx.merchant.ghlLocationId, transactionId: tx.id, subscriptionId: sub.id,
+    ghlTransactionId: tx.ghlTransactionId, ghlSubscriptionId: sub.ghlSubscriptionId,
+    data: { recurring, totalCycles: sub.totalCycles },
+  });
   console.log(`✅ Subscription ${sub.ghlSubscriptionId} active: $${amount} every ${recurring.intervalCount} ${recurring.interval}(s), next ${sub.nextChargeAt.toISOString()}`);
   return sub;
 }
@@ -164,6 +184,13 @@ export async function chargeSavedCard(opts: {
       where: { id: tx.id },
       data: { status: res.approved ? 'SUCCESS' : 'FAILED', iposRrn: res.rrn || null },
     });
+    await logEvent({
+      type: 'charge', ok: res.approved,
+      message: `${opts.mode} $${opts.amount} on ****${opts.paymentMethod.last4 ?? '????'}: ${res.approved ? 'approved' : 'declined'} (${res.responseCode ?? res.httpStatus}) ${res.message}`,
+      locationId: opts.merchant.ghlLocationId, transactionId: tx.id, subscriptionId: opts.subscriptionId,
+      ghlTransactionId: opts.ghlTransactionId, ghlSubscriptionId: opts.ghlSubscriptionId,
+      data: { rrn: res.rrn, iposTransactionId: res.transactionId, responseCode: res.responseCode, httpStatus: res.httpStatus },
+    });
     return {
       approved: res.approved,
       message: res.message,
@@ -174,6 +201,12 @@ export async function chargeSavedCard(opts: {
     };
   } catch (err: any) {
     await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'FAILED' } });
+    await logEvent({
+      type: 'charge', ok: false,
+      message: `${opts.mode} $${opts.amount}: error ${err?.message || err}`,
+      locationId: opts.merchant.ghlLocationId, transactionId: tx.id, subscriptionId: opts.subscriptionId,
+      ghlTransactionId: opts.ghlTransactionId, ghlSubscriptionId: opts.ghlSubscriptionId,
+    });
     return { approved: false, message: err?.message || 'Charge failed', tx, chargeId: tx.id.replace(/-/g, ''), amountCents: cents(opts.amount), chargedAt: unix(new Date()) };
   }
 }
@@ -235,6 +268,11 @@ export async function chargeRenewal(subId: string) {
     data: { failedAttempts: attempts, lastError: result.message.slice(0, 500), status: unpaid ? 'unpaid' : sub.status },
   });
   if (unpaid) {
+    await logEvent({
+      type: 'subscription.unpaid', ok: false,
+      message: `Marked unpaid after ${attempts} failed attempts: ${result.message}`,
+      locationId: sub.merchant.ghlLocationId, subscriptionId: sub.id, ghlSubscriptionId: sub.ghlSubscriptionId,
+    });
     await ghlService.sendWebhook({
       event: 'subscription.updated',
       locationId: sub.merchant.ghlLocationId,

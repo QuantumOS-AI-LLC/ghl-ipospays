@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
 import { toIposRef } from '@/lib/transactions';
+import { logEvent } from '@/lib/events';
 
 export async function POST(request: Request) {
   try {
@@ -68,6 +69,19 @@ export async function POST(request: Request) {
       merchantName: 'iPOSpays Payment',
       // Save the card so renewals can be charged without the customer
       requestCardToken: isSubscription,
+    });
+
+    await logEvent({
+      type: 'checkout.started',
+      ok: !!hppResponse.information,
+      message: hppResponse.information
+        ? `${isSubscription ? 'subscription' : 'payment'} $${amount}${isSubscription ? ' (card will be saved)' : ''}`
+        : `iPOSpays did not create the payment page: ${hppResponse.message || JSON.stringify(hppResponse).slice(0, 300)}`,
+      locationId: locationId,
+      transactionId: tx.id,
+      ghlTransactionId: transactionId,
+      ghlSubscriptionId: isSubscription ? String(body.subscriptionId) : null,
+      data: { mode: body.mode, amount, currency: body.currency, orderId: body.orderId, invoiceId: body.invoiceId, contactId: body.contact?.id, productDetails: body.productDetails },
     });
 
     if (hppResponse.information) {
