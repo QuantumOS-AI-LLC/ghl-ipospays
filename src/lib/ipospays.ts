@@ -8,10 +8,49 @@ interface IposTransactionResponse {
   errorMsg?: string;
 }
 
-// iPOSpays wraps hosted-page results in iposhpresponse / iposHPResponse depending on the endpoint.
-export function unwrapHp(body: any): any {
-  if (!body || typeof body !== 'object') return body;
+// iPOSpays wraps hosted-page results differently per endpoint: iposhpresponse / iposHPResponse,
+// sometimes inside "data", sometimes as a JSON string or a list. Find the object that carries
+// the result (the one with responseCode).
+export function unwrapHp(body: any, depth = 0): any {
+  if (depth > 6 || body == null) return body;
+  if (typeof body === 'string') {
+    const t = body.trim();
+    if (t.startsWith('{') || t.startsWith('[')) {
+      try { return unwrapHp(JSON.parse(t), depth + 1); } catch { return body; }
+    }
+    return body;
+  }
+  if (Array.isArray(body)) {
+    for (const item of body) {
+      const found = unwrapHp(item, depth + 1);
+      if (found && typeof found === 'object' && 'responseCode' in found) return found;
+    }
+    return body[0] ?? body;
+  }
+  if (typeof body !== 'object') return body;
+  if ('responseCode' in body || 'ResponseCode' in body) {
+    return 'responseCode' in body ? body : { ...body, responseCode: body.ResponseCode };
+  }
+  for (const [k, v] of Object.entries(body)) {
+    if (/^iposhpresponse$/i.test(k) || /^(data|result|response|transactionResponse)$/i.test(k)) {
+      const found = unwrapHp(v, depth + 1);
+      if (found && typeof found === 'object' && 'responseCode' in found) return found;
+    }
+  }
   return body.iposhpresponse ?? body.iposHPResponse ?? body.IposHPResponse ?? body;
+}
+
+// Copy of an iPOSpays reply that is safe to log: drops token-like values, keeps the shape.
+export function safeShape(body: any, depth = 0): any {
+  if (depth > 5 || body == null) return body;
+  if (typeof body === 'string') return body.length > 300 ? body.slice(0, 300) + '…' : body;
+  if (Array.isArray(body)) return body.slice(0, 5).map((v) => safeShape(v, depth + 1));
+  if (typeof body !== 'object') return body;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(body)) {
+    out[k] = /token|secret|key|auth|card(number)?$|ccnumber/i.test(k) ? '[redacted]' : safeShape(v, depth + 1);
+  }
+  return out;
 }
 
 // Card details a successful hosted-page payment returns (token is a vault reference, not card data).
@@ -304,13 +343,19 @@ class IposPaysService {
     let last: { httpStatus: number; body: any } = { httpStatus: 0, body: null };
     for (const tok of candidates) {
       const response = await fetch(url, { method: 'GET', headers: { Authorization: tok, token: tok } });
-      const body = await response.json().catch(() => ({}));
+      const text = await response.text().catch(() => '');
+      let body: any = text;
+      try { body = JSON.parse(text); } catch {}
+      if (typeof body === 'string') {
+        try { body = JSON.parse(body); } catch {}
+      }
       last = { httpStatus: response.status, body };
       if (response.status !== 401 && response.status !== 403) break;
     }
     const hp = unwrapHp(last.body);
     // Callers read .iposHPResponse; iPOSpays may name it iposhpresponse
-    return { ...(last.body || {}), iposHPResponse: hp, httpStatus: last.httpStatus };
+    const base = last.body && typeof last.body === 'object' && !Array.isArray(last.body) ? last.body : { raw: last.body };
+    return { ...base, iposHPResponse: hp, httpStatus: last.httpStatus };
   }
 
   /**

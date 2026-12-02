@@ -1,5 +1,5 @@
 import prisma from '@/lib/db';
-import ipospays, { unwrapHp } from '@/lib/ipospays';
+import ipospays, { unwrapHp, safeShape } from '@/lib/ipospays';
 import ghlService from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
 import { activateSubscriptionFromPayment, saveCardFromSetup } from '@/lib/subscriptions';
@@ -23,7 +23,7 @@ export async function reconcilePending(hours = 72, limit = 100) {
     take: limit,
   });
 
-  const results: { id: string; outcome: string }[] = [];
+  const results: { id: string; outcome: string; reply?: unknown }[] = [];
   for (const tx of pending) {
     try {
       const status = await ipospays.queryPaymentStatus(tx.merchant.iposTpn || '', tx.id, tx.merchant.iposAuthToken);
@@ -57,7 +57,13 @@ export async function reconcilePending(hours = 72, limit = 100) {
         await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'FAILED' } });
         results.push({ id: tx.id, outcome: `failed (${code})` });
       } else {
-        results.push({ id: tx.id, outcome: `not paid yet (HTTP ${status?.httpStatus}${hp?.responseCode ? `, code ${hp.responseCode}` : ''})` });
+        const { iposHPResponse: _hp, httpStatus: _s, ...rest } = status || ({} as any);
+        results.push({
+          id: tx.id,
+          outcome: `not paid yet (HTTP ${status?.httpStatus}${hp?.responseCode ? `, code ${hp.responseCode}` : ', no responseCode in reply'})`,
+          // iPOSpays' reply without secrets, so the format can be checked
+          reply: status?.httpStatus === 200 ? safeShape(rest) : undefined,
+        });
       }
     } catch (err: any) {
       results.push({ id: tx.id, outcome: `error: ${err?.message}` });
