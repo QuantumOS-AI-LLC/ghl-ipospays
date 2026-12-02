@@ -156,6 +156,23 @@ class GhlService {
     return null;
   }
 
+  // Raw GHL GET for troubleshooting: returns the HTTP status and body as GHL sent them.
+  async apiRaw(merchantId: string, path: string, version = '2021-07-28') {
+    for (const refresh of [false, true]) {
+      const token = await this.accessToken(merchantId, refresh);
+      if (!token) return { status: 0, body: 'No GHL token for this location (reinstall the app)' };
+      const res = await fetch(`${API}${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Version: version, Accept: 'application/json' },
+      });
+      if (res.status === 401 && !refresh) continue;
+      const text = await res.text().catch(() => '');
+      let body: unknown = text;
+      try { body = JSON.parse(text); } catch {}
+      return { status: res.status, body };
+    }
+    return { status: 401, body: 'Unauthorized' };
+  }
+
   // Billing interval for a recurring price (needs the products/prices.readonly scope).
   async priceRecurring(merchantId: string, locationId: string, productId: string, priceId: string) {
     const data = await this.apiGet(
