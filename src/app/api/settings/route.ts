@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ghlService, { PROVIDER_API_KEY } from '@/lib/ghl';
+import { logEvent } from '@/lib/events';
 
 export async function POST(request: Request) {
   try {
@@ -62,11 +63,49 @@ export async function POST(request: Request) {
     }
 
     console.log('✅ GHL Connect Config successful!');
-    return NextResponse.json({ success: true, merchant });
+
+    // 3. Tell GHL the app supports subscription schedules. Without this GHL refuses manual
+    // subscriptions from a contact ("Marketplace payment does not support subscription
+    // schedules"). Docs: PUT /payments/custom-provider/capabilities.
+    const capabilities = await enableSubscriptionSchedules(merchant.id, locationId);
+    return NextResponse.json({ success: true, merchant, subscriptionSchedules: capabilities });
   } catch (error) {
     console.error('Save Settings Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
+}
+
+async function enableSubscriptionSchedules(merchantId: string, locationId: string) {
+  const put = (token: string, version: string) =>
+    fetch('https://services.leadconnectorhq.com/payments/custom-provider/capabilities', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, Version: version, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ supportsSubscriptionSchedules: true, locationId }),
+    });
+  let result: { ok: boolean; status: number; body: any } = { ok: false, status: 0, body: null };
+  try {
+    let token = (await ghlService.accessToken(merchantId)) || '';
+    for (const version of ['2021-07-28', 'v3']) {
+      let res = await put(token, version);
+      if (res.status === 401) {
+        token = (await ghlService.accessToken(merchantId, true)) || token;
+        res = await put(token, version);
+      }
+      const body = await res.json().catch(() => null);
+      result = { ok: res.ok, status: res.status, body };
+      if (res.ok) break;
+    }
+  } catch (e: any) {
+    result = { ok: false, status: 0, body: String(e?.message || e) };
+  }
+  await logEvent({
+    type: 'ghl.capabilities',
+    ok: result.ok,
+    message: result.ok ? 'subscription schedules enabled' : `GHL refused (HTTP ${result.status})`,
+    locationId,
+    data: { status: result.status, body: result.body },
+  });
+  return { ok: result.ok, status: result.status, details: result.ok ? undefined : result.body };
 }
 
 export async function GET(request: Request) {
