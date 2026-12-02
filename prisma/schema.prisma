@@ -93,3 +93,23 @@ model Subscription {
 
   @@index([status, nextChargeAt])
 }
+
+// Append-only history of payment activity, so problems can be investigated after Vercel's
+// short log retention. Never holds card numbers or card tokens.
+model PaymentEvent {
+  id                  String   @id @default(uuid())
+  createdAt           DateTime @default(now())
+  type                String    // e.g. checkout.started, verify, ipos.webhook, card.saved, charge, ghl.webhook, cron.run
+  ok                  Boolean  @default(true)
+  message             String?
+  locationId          String?
+  transactionId       String?
+  subscriptionId      String?
+  ghlTransactionId    String?
+  ghlSubscriptionId   String?
+  data                Json?
+
+  @@index([createdAt])
+  @@index([type, createdAt])
+  @@index([ghlSubscriptionId])
+}

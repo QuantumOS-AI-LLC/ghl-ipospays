@@ -46,3 +46,11 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   (`setup_initiate_props`), customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
+
+## Troubleshooting log (added 2026-12)
+
+Vercel's free plan keeps runtime logs for about an hour, so payment activity is also written to
+the `PaymentEvent` table (`src/lib/events.ts`, never card data or tokens): checkout starts,
+verify results, iPOSpays webhooks, card saves, charges, GHL webhooks, cron runs and rejected
+queryUrl calls. Read it at `/api/admin/events` with `Authorization: Bearer <CRON_SECRET>`
+(or `?key=`), optionally `?type=charge`, `?sub=<subscription id>`, `?hours=48`, `?limit=200`.

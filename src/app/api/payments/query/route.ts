@@ -3,6 +3,7 @@ import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
 import { findTransactionByIposRef } from '@/lib/transactions';
 import ghlService, { PROVIDER_API_KEY } from '@/lib/ghl';
+import { logEvent } from '@/lib/events';
 import {
   activateSubscriptionFromPayment,
   chargeSavedCard,
@@ -20,12 +21,33 @@ export async function POST(request: Request) {
 
     if (PROTECTED_TYPES.has(type) && body.apiKey !== PROVIDER_API_KEY) {
       console.warn(`Rejected queryUrl ${type}: bad apiKey`);
+      await logEvent({ type: 'query.rejected', ok: false, message: `${type}: wrong or missing apiKey`, locationId: body.locationId });
       return NextResponse.json({ failed: true, message: 'Unauthorized' }, { status: 401 });
     }
 
+    if (type !== 'verify') {
+      await logEvent({
+        type: `query.${type}`,
+        message: `GHL sent ${type}`,
+        locationId: body.locationId, ghlTransactionId: transactionId, ghlSubscriptionId: body.subscriptionId,
+        data: { amount: body.amount, recurringAmount: body.recurringAmount, startDate: body.startDate, contactId: body.contactId, paymentMethodId: body.paymentMethodId, productDetails: body.productDetails },
+      });
+    }
+
     switch (type) {
-      case 'verify':
-        return await handleVerify(transactionId, body.chargeId);
+      case 'verify': {
+        const res = await handleVerify(transactionId, body.chargeId);
+        const out = await res.clone().json().catch(() => ({}));
+        await logEvent({
+          type: 'verify',
+          ok: !out.failed,
+          message: out.success ? `success${out.subscriptionStatus ? `, subscription ${out.subscriptionStatus}` : ''}${out.message ? ` (${out.message})` : ''}` : out.failed ? 'failed' : `pending${out.message ? ` (${out.message})` : ''}`,
+          ghlTransactionId: transactionId,
+          ghlSubscriptionId: body.subscriptionId,
+          data: { chargeId: body.chargeId, response: out },
+        });
+        return res;
+      }
       case 'refund':
         return await handleRefund(transactionId, body.amount, body.chargeId);
       case 'list_payment_methods':
