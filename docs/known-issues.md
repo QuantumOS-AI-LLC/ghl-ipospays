@@ -61,10 +61,13 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   on "Customer Card" need this: the first invoice is paid by hand, later ones charge that card.
   Not yet confirmed that GHL picks the saved card up for the next invoice.
   `checkout.started` events keep the full GHL payload (`data.ghlPayload`, contact reduced to its
-  keys). Result (2026-12-03): GHL sends no recurring/auto-pay flag and marks the price `one_time`.
-  `/api/admin/ghl-invoice?locationId=&invoiceId=` (CRON_SECRET) returns GHL's raw invoice and the
-  schedule that created it (needs `invoices.readonly` + `invoices/schedule.readonly`), to look for
-  an auto-pay field there.
+  keys). GHL's payment request has no auto-pay flag (price shows `one_time`), but GHL's invoice has
+  `scheduleType: "recurring"` + `scheduleId`, and that schedule has
+  `autoPayment: { enable, type: "customer_card" | ... }`. `ghlService.invoiceAutoPay` reads both
+  (scopes `invoices.readonly` + `invoices/schedule.readonly`, 4s timeout, fails to "no") and the
+  checkout then always saves the card and shows an auto-pay notice instead of the box (no opt-out,
+  like subscriptions).
+  `/api/admin/ghl-invoice?locationId=&invoiceId=` (CRON_SECRET) shows GHL's raw invoice + schedule.
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
