@@ -81,7 +81,7 @@ async function verifySuccess(tx: { id: string; amount: number; ghlTransactionId:
     success: true,
     chargeSnapshot: {
       transactionId: tx.ghlTransactionId,
-      amount: tx.amount / 100, // unchanged from the original one-time flow
+      amount: tx.amount, // dollars, as in GHL's examples (was amount/100)
       status: 'succeeded',
     },
   };
@@ -135,7 +135,7 @@ async function handleChargePayment(body: any) {
   const snapshot = {
     id: result.chargeId,
     status: result.approved ? 'succeeded' : 'failed',
-    amount: result.amountCents,
+    amount: result.amountCents / 100, // dollars
     chargeId: result.chargeId,
     chargedAt: result.chargedAt,
   };
@@ -237,7 +237,7 @@ async function handleVerify(ghlTransactionId: string, chargeId?: string) {
           locationId: tx.merchant.ghlLocationId,
           chargeSnapshot: {
             status: 'succeeded',
-            amount: Math.round(tx.amount * 100),
+            amount: tx.amount, // dollars, as in GHL's examples
             chargeId: hppResp.transactionId || hppResp.rrn || tx.id,
             chargedAt: Math.floor(Date.now() / 1000)
           }
