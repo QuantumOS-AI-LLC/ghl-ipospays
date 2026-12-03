@@ -79,6 +79,11 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   checkout then always saves the card and shows an auto-pay notice instead of the box (no opt-out,
   like subscriptions).
   `/api/admin/ghl-invoice?locationId=&invoiceId=` (CRON_SECRET) shows GHL's raw invoice + schedule.
+- Saved cards are unique per (merchant, contact, card token). Before 2026-12-03 they were unique per
+  card token only, so saving the same card for a second contact moved it off the first one.
+- iPOSpays declined a renewal with "REPRINT PREV TXN" (400) one minute after a $0.01 charge on the
+  same card: most likely its duplicate check (same card + amount within a short window). The
+  window isn't documented; two same-amount charges on one card close together may hit it.
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
