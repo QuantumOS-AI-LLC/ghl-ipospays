@@ -89,6 +89,14 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
 
+## Stuck PENDING payments (added 2026-12)
+
+The cleanup run (`reconcilePending`, inside the cron) re-checks PENDING checkouts for 72 h. An
+iPOSpays reply of `{"status":"Expired"}` now marks the transaction FAILED. Abandoned or test
+checkouts can be closed by hand with `/api/admin/close-pending?ids=<id>,<id>&key=<CRON_SECRET>`
+(preview) and `&confirm=1` (marks the still-PENDING ones FAILED, logs `admin.close_pending`).
+Rows are never deleted.
+
 ## Troubleshooting log (added 2026-12)
 
 Vercel's free plan keeps runtime logs for about an hour, so payment activity is also written to
