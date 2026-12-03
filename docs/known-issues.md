@@ -102,6 +102,20 @@ checkouts can be closed by hand with `/api/admin/close-pending?ids=<id>,<id>&key
 (preview) and `&confirm=1` (marks the still-PENDING ones FAILED, logs `admin.close_pending`).
 Rows are never deleted.
 
+## Admin portal (added 2026-12)
+
+`/admin` (code only in `src/app/admin` and `src/lib/admin`; payment code is not changed, admin
+actions only call existing functions). Pages: overview, transactions, subscriptions (charge renewal
+now / stop renewals), saved cards (brand + last 4 only), event log, locations (live GHL config check).
+- Sign-in: email link to addresses in env `ADMIN_EMAILS` (comma-separated). Mail goes through SMTP:
+  `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS`, optional `SMTP_SECURE`, `ADMIN_EMAIL_FROM`.
+  Links last 15 min, work once, max 5 per address per hour; the link opens a page with a "Sign in"
+  button so mail scanners can't use it up. Sessions last 7 days, cookie `admin_session` (httpOnly,
+  path `/admin`); only SHA-256 hashes of link and session tokens are stored (`AdminLoginToken`,
+  `AdminSession`). Removing an address from `ADMIN_EMAILS` locks it out at once.
+- Every admin action checks the session and is logged (`admin.*` events with the admin's email).
+- The older `?key=<CRON_SECRET>` admin API routes still work (n8n uses the cron route).
+
 ## Troubleshooting log (added 2026-12)
 
 Vercel's free plan keeps runtime logs for about an hour, so payment activity is also written to
