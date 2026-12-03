@@ -22,8 +22,12 @@ the format.
 ## Security
 
 1. Fixed (2026-12): `/api/payments/webhook` now confirms every claimed success with iPOSpays
-   (`queryPaymentStatus`) before trusting it. iPOSpays can notify before its status API shows
-   the payment, so the check is tried up to 3 times, 2 s apart.
+   (`queryPaymentStatus`) before trusting it. While the webhook call is still open, iPOSpays'
+   status API doesn't show the payment (3 checks 2 s apart failed every time on 2026-12-02/03,
+   while the checkout's check a second later succeeded). So the webhook answers 200 at once and
+   confirms in `after()` (5 checks over ~19 s, `maxDuration` 30); whichever path marks the
+   transaction paid first (atomic PENDING→SUCCESS) sends the GHL notice. Unconfirmed replies are
+   logged with `safeShape`.
 4. Amounts sent to GHL (`chargeSnapshot.amount` in verify, `payment.captured`,
    `subscription.charged`, `charge_payment` / `create_subscription` replies) are in dollars, as in
    GHL's examples (`"amount": 100.00`). Before 2026-12-03 they were cents (and verify sent
