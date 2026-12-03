@@ -62,11 +62,16 @@ function recurringFromProductDetails(productDetails: any): { recurring: Recurrin
 }
 
 async function savePaymentMethod(merchantId: string, ghlContactId: string, card: NonNullable<ReturnType<typeof savedCardFrom>>) {
-  return prisma.paymentMethod.upsert({
-    where: { merchantId_ghlContactId_cardToken: { merchantId, ghlContactId, cardToken: card.cardToken } },
-    update: { cardType: card.cardType, last4: card.last4, expiry: card.expiry },
-    create: { merchantId, ghlContactId, ...card },
+  const existing = await prisma.paymentMethod.findFirst({
+    where: { merchantId, ghlContactId, cardToken: card.cardToken },
   });
+  if (existing) {
+    return prisma.paymentMethod.update({
+      where: { id: existing.id },
+      data: { cardType: card.cardType, last4: card.last4, expiry: card.expiry },
+    });
+  }
+  return prisma.paymentMethod.create({ data: { merchantId, ghlContactId, ...card } });
 }
 
 /**
