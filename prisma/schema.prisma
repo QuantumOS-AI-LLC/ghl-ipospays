@@ -63,7 +63,8 @@ model PaymentMethod {
   updatedAt           DateTime @updatedAt
   subscriptions       Subscription[]
 
-  @@unique([merchantId, cardToken])
+  // One row per contact: the same card saved for two contacts must stay with both
+  @@unique([merchantId, ghlContactId, cardToken])
   @@index([merchantId, ghlContactId])
 }
 
