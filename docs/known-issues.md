@@ -50,6 +50,8 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - Renewals: `/api/cron/subscriptions` runs daily (vercel.json, needs env `CRON_SECRET`),
   charges due subscriptions with iPOS Transact + card token and sends `subscription.charged`.
   Three failed daily attempts mark it `unpaid` (`subscription.updated`).
+  Manual test run: `/api/cron/subscriptions?key=<CRON_SECRET>&renewNow=<subscription id>` makes that
+  subscription due now and runs the job (event `cron.renew_now`).
 - queryUrl also handles `list_payment_methods`, `charge_payment`, `create_subscription`,
   `cancel_subscription`.
 - Interval comes from GHL productDetails, else the GHL price API (`products/prices.readonly`),
