@@ -85,6 +85,11 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - iPOSpays declined a renewal with "REPRINT PREV TXN" (400) one minute after a $0.01 charge on the
   same card: most likely its duplicate check (same card + amount within a short window). The
   window isn't documented; two same-amount charges on one card close together may hit it.
+- Cancelling a subscription in GHL failed on 2026-12-03 with "Config for custom provider not found.
+  Cannot cancel subscription." (GHL never called queryUrl). Suspected cause: the app was reinstalled
+  twice after that subscription was created, which re-registers the provider config. Check with
+  `/api/admin/ghl-config?locationId=` and by cancelling a subscription created after the last
+  reinstall. `/api/admin/cancel-subscription?sub=&confirm=1` stops our renewals when GHL can't.
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
