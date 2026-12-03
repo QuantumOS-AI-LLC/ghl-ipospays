@@ -59,6 +59,15 @@ export async function reconcilePending(hours = 72, limit = 100) {
       } else if ([400, 401, 402].includes(code)) {
         await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'FAILED' } });
         results.push({ id: tx.id, outcome: `failed (${code})` });
+      } else if (String((status as any)?.status || '').toLowerCase() === 'expired') {
+        // iPOSpays' payment link expired unpaid: it can never be paid, so stop checking it
+        await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'FAILED' } });
+        await logEvent({
+          type: 'reconcile', ok: false, message: 'iPOSpays link expired unpaid; marked FAILED',
+          locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlTransactionId: tx.ghlTransactionId,
+          ghlSubscriptionId: tx.ghlSubscriptionId, data: { amount: tx.amount, mode: tx.mode },
+        });
+        results.push({ id: tx.id, outcome: 'expired (marked FAILED)' });
       } else {
         const { iposHPResponse: _hp, httpStatus: _s, ...rest } = status || ({} as any);
         results.push({
