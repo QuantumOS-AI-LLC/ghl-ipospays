@@ -1,0 +1,73 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import prisma from '@/lib/db';
+import ghlService from '@/lib/ghl';
+import { logEvent } from '@/lib/events';
+import { chargeRenewal, subscriptionSnapshot } from '@/lib/subscriptions';
+import { requireAdmin } from '@/lib/admin/auth';
+
+// Admin actions. Each one checks the session itself (a server action is a public endpoint),
+// only calls existing payment functions, and is written to the event log with the admin's email.
+
+/** Charges a subscription's next renewal now (same code path as the daily job). */
+export async function renewNowAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = String(formData.get('subscriptionId') || '');
+  const sub = await prisma.subscription.findUnique({ where: { id }, include: { merchant: true } });
+  if (!sub || (sub.status !== 'active' && sub.status !== 'trialing')) return;
+
+  await prisma.subscription.update({ where: { id: sub.id }, data: { nextChargeAt: new Date() } });
+  const result = await chargeRenewal(sub.id);
+  await logEvent({
+    type: 'admin.renew_now', ok: !!result?.approved,
+    message: `Renewal charged now by ${admin.email}: ${result?.approved ? 'approved' : `not approved (${result && 'message' in result ? result.message : 'not charged'})`}`,
+    locationId: sub.merchant.ghlLocationId, subscriptionId: sub.id, ghlSubscriptionId: sub.ghlSubscriptionId,
+    data: { admin: admin.email },
+  });
+  revalidatePath('/admin', 'layout');
+}
+
+/**
+ * Stops renewals and tells GHL the subscription is canceled. For when cancelling in GHL isn't
+ * possible (e.g. subscriptions created before an app reinstall).
+ */
+export async function cancelSubscriptionAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = String(formData.get('subscriptionId') || '');
+  const sub = await prisma.subscription.findUnique({ where: { id }, include: { merchant: true } });
+  if (!sub || sub.status === 'canceled') return;
+
+  const updated = await prisma.subscription.update({ where: { id: sub.id }, data: { status: 'canceled' } });
+  await logEvent({
+    type: 'admin.cancel_subscription', ok: true,
+    message: `Renewals stopped by ${admin.email}`,
+    locationId: sub.merchant.ghlLocationId, subscriptionId: sub.id, ghlSubscriptionId: sub.ghlSubscriptionId,
+    data: { admin: admin.email, previousStatus: sub.status },
+  });
+  // Best effort: GHL may refuse for subscriptions it can no longer match to the app
+  await ghlService.sendWebhook({
+    event: 'subscription.updated',
+    locationId: sub.merchant.ghlLocationId,
+    ghlSubscriptionId: sub.ghlSubscriptionId,
+    subscriptionSnapshot: subscriptionSnapshot(updated),
+  }).catch(() => null);
+  revalidatePath('/admin', 'layout');
+}
+
+/** Marks a stuck PENDING payment FAILED so the cleanup stops re-checking it. Nothing is deleted. */
+export async function closePendingAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = String(formData.get('transactionId') || '');
+  const tx = await prisma.transaction.findUnique({ where: { id }, include: { merchant: true } });
+  if (!tx) return;
+  const closed = await prisma.transaction.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'FAILED' } });
+  if (!closed.count) return;
+  await logEvent({
+    type: 'admin.close_pending', ok: true,
+    message: `Stuck PENDING payment (${tx.amount}) closed as FAILED by ${admin.email}`,
+    locationId: tx.merchant.ghlLocationId, transactionId: tx.id, ghlTransactionId: tx.ghlTransactionId,
+    data: { admin: admin.email, mode: tx.mode, createdAt: tx.createdAt.toISOString() },
+  });
+  revalidatePath('/admin', 'layout');
+}

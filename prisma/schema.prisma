@@ -114,3 +114,29 @@ model PaymentEvent {
   @@index([type, createdAt])
   @@index([ghlSubscriptionId])
 }
+
+// Admin portal sign-in links (one-time, short-lived). Only a hash of the link token is stored.
+model AdminLoginToken {
+  id                  String   @id @default(uuid())
+  email               String
+  tokenHash           String   @unique
+  expiresAt           DateTime
+  usedAt              DateTime?
+  createdAt           DateTime @default(now())
+
+  @@index([email, createdAt])
+}
+
+// Admin portal sessions. The browser holds a random token; only its hash is stored, so a
+// database leak can't be replayed. Signing out sets revokedAt.
+model AdminSession {
+  id                  String   @id @default(uuid())
+  email               String
+  tokenHash           String   @unique
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  createdAt           DateTime @default(now())
+  lastSeenAt          DateTime @default(now())
+
+  @@index([email])
+}
