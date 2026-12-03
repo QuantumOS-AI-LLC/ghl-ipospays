@@ -62,11 +62,16 @@ function recurringFromProductDetails(productDetails: any): { recurring: Recurrin
 }
 
 async function savePaymentMethod(merchantId: string, ghlContactId: string, card: NonNullable<ReturnType<typeof savedCardFrom>>) {
-  return prisma.paymentMethod.upsert({
-    where: { merchantId_cardToken: { merchantId, cardToken: card.cardToken } },
-    update: { ghlContactId, cardType: card.cardType, last4: card.last4, expiry: card.expiry },
-    create: { merchantId, ghlContactId, ...card },
+  const existing = await prisma.paymentMethod.findFirst({
+    where: { merchantId, ghlContactId, cardToken: card.cardToken },
   });
+  if (existing) {
+    return prisma.paymentMethod.update({
+      where: { id: existing.id },
+      data: { cardType: card.cardType, last4: card.last4, expiry: card.expiry },
+    });
+  }
+  return prisma.paymentMethod.create({ data: { merchantId, ghlContactId, ...card } });
 }
 
 /**
@@ -192,13 +197,14 @@ export async function chargeSavedCard(opts: {
   ghlTransactionId?: string | null;
   ghlSubscriptionId?: string | null;
   subscriptionId?: string | null;
+  ghlContactId?: string | null; // the payer; defaults to the card's contact
 }): Promise<ChargeResult> {
   const tx = await prisma.transaction.create({
     data: {
       merchantId: opts.merchant.id,
       ghlTransactionId: opts.ghlTransactionId || null,
       ghlInvoiceId: 'N/A',
-      ghlContactId: opts.paymentMethod.ghlContactId,
+      ghlContactId: opts.ghlContactId || opts.paymentMethod.ghlContactId,
       ghlSubscriptionId: opts.ghlSubscriptionId || null,
       subscriptionId: opts.subscriptionId || null,
       mode: opts.mode,
@@ -262,6 +268,7 @@ export async function chargeRenewal(subId: string) {
     mode: 'renewal',
     ghlSubscriptionId: sub.ghlSubscriptionId,
     subscriptionId: sub.id,
+    ghlContactId: sub.ghlContactId,
   });
 
   if (result.approved) {

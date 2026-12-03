@@ -63,7 +63,8 @@ model PaymentMethod {
   updatedAt           DateTime @updatedAt
   subscriptions       Subscription[]
 
-  @@unique([merchantId, cardToken])
+  // One row per contact and card (enforced in savePaymentMethod, not by a unique index, so the
+  // build's `prisma db push` never needs --accept-data-loss). Same card on two contacts = two rows.
   @@index([merchantId, ghlContactId])
 }
 
