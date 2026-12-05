@@ -40,7 +40,7 @@ export async function GET(request: Request) {
     await logEvent({
       type: 'admin.close_pending', ok: true, message: `Closed stuck PENDING payment ($${r.amount}) as FAILED`,
       locationId: r.merchant.ghlLocationId, transactionId: r.id, ghlTransactionId: r.ghlTransactionId,
-      data: { mode: r.mode, createdAt: r.createdAt },
+      data: { mode: r.mode, createdAt: r.createdAt.toISOString() },
     });
   }
   return NextResponse.json({ confirmed: true, closed: closed.count, ...preview });

@@ -2,6 +2,7 @@ import prisma from '@/lib/db';
 import ipospays, { savedCardFrom } from '@/lib/ipospays';
 import ghlService, { GhlSubscriptionSnapshot, parseRecurring, Recurring } from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
+import { billingTimeOn, todayInBillingZone } from '@/lib/billingTime';
 import type { Subscription, PaymentMethod, MerchantIntegration } from '@prisma/client';
 
 // GHL does not run billing for custom payment providers, so this module keeps the schedule:
@@ -360,8 +361,12 @@ export async function createSubscriptionFromGhl(merchant: MerchantIntegration, b
 
   const recurringAmount = Number(body.recurringAmount ?? body.amount);
   const initialAmount = Number(body.amount ?? 0);
-  const start = body.startDate ? new Date(`${body.startDate}T00:00:00Z`) : new Date();
-  const chargeNow = start <= new Date() && initialAmount > 0;
+  // A start date after today (billing time zone) is charged at BILLING_HOUR on that day;
+  // today or no date means the first payment is charged now, as before.
+  const startDay = /^\d{4}-\d{2}-\d{2}$/.test(String(body.startDate || '')) ? String(body.startDate) : '';
+  const futureStart = startDay !== '' && startDay > todayInBillingZone();
+  const start = futureStart ? billingTimeOn(startDay) : new Date();
+  const chargeNow = !futureStart && initialAmount > 0;
 
   let sub = await prisma.subscription.upsert({
     where: { ghlSubscriptionId: body.subscriptionId },

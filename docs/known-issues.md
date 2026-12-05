@@ -85,11 +85,18 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - iPOSpays declined a renewal with "REPRINT PREV TXN" (400) one minute after a $0.01 charge on the
   same card: most likely its duplicate check (same card + amount within a short window). The
   window isn't documented; two same-amount charges on one card close together may hit it.
-- Cancelling a subscription in GHL failed on 2026-12-03 with "Config for custom provider not found.
-  Cannot cancel subscription." (GHL never called queryUrl). Suspected cause: the app was reinstalled
-  twice after that subscription was created, which re-registers the provider config. Check with
-  `/api/admin/ghl-config?locationId=` and by cancelling a subscription created after the last
-  reinstall. `/api/admin/cancel-subscription?sub=&confirm=1` stops our renewals when GHL can't.
+- Cancelling in GHL works (2026-12-03: `cancel_subscription` → status canceled → `subscription.updated`
+  HTTP 201). It fails with "Config for custom provider not found. Cannot cancel subscription." for
+  subscriptions created before the app was last reinstalled on the location: a reinstall replaces
+  GHL's provider config (confirmed: config createdAt 2026-12-02 18:44 UTC, failing subscription
+  14:57). Don't reinstall on a location with live subscriptions; save settings instead. Stop
+  stranded ones with "Stop renewals" in the admin portal (or `/api/admin/cancel-subscription`).
+- Start dates: GHL sends only a date. A date after today (Arizona time) is charged at 9 AM Arizona
+  that day (`src/lib/billingTime.ts`, env `BILLING_TIMEZONE` / `BILLING_HOUR`); renewals keep that
+  time. Today or no date = first payment charged at once. Before 2026-12-06 dates were read as
+  midnight UTC (the afternoon before in the US). Twice-weekly billing (e.g. Mon + Fri) = two weekly
+  subscriptions with start dates on each day. The hourly n8n run charges them at ~9:05; Vercel's
+  daily run (15:00 UTC = 8 AM Arizona) is only a next-day backup.
 - Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
