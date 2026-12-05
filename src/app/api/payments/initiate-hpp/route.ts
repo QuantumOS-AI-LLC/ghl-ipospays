@@ -16,6 +16,21 @@ export async function POST(request: Request) {
     if (!transactionId) {
       console.warn('Payment initiated without a GHL transactionId; it will be linked on verify.');
     }
+    // An invoice payment GHL opened without a transaction id can't be recorded by GHL: on
+    // 2026-12-05 the card was charged, GHL answered 422 and the invoice stayed unpaid, so the
+    // customer paid twice. Don't take the card; a reload gets a fresh request from GHL.
+    if (!transactionId && body.invoiceId && body.mode !== 'setup') {
+      await logEvent({
+        type: 'checkout.refused', ok: false,
+        message: `invoice ${body.invoiceId}: GHL sent no transactionId; customer asked to reload`,
+        locationId,
+        data: { invoiceId: body.invoiceId, amount, contactId: body.contact?.id ?? null },
+      });
+      return NextResponse.json(
+        { error: 'This payment could not be started. Please reload the page and try again. You have not been charged.' },
+        { status: 409 },
+      );
+    }
 
     // 1. Fetch real credentials from DB
     let merchant = await prisma.merchantIntegration.findUnique({

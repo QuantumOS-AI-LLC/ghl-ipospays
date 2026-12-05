@@ -121,11 +121,22 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   names iPOSpays returned (names only), and every `list_payment_methods` answer is logged as
   `query.list_payment_methods.result`. A re-save without expiry keeps the stored one. Unconfirmed that
   expiry is what GHL needs; if the card still doesn't show with an expiry, ask GHL support.
+  Answer (2026-12-05, from GHL's own network calls): it is NOT the expiry. GHL's "Manage Payment
+  Methods" and the recurring invoice "Saved Card" picker both request
+  `/payments/integrations/customer/payment-methods?...&skipCustomProvider=true`, so GHL leaves
+  custom-provider cards out on purpose; only screens without that flag (manual "Charge") show them.
+  So recurring invoices can't auto-pay "Saved Card" through this app: use "Customer Card" auto-pay
+  or this app's subscriptions. iPOSpays' payment status reply has no top-level expiry (fields:
+  cardType, cardLast4Digit, cardPaymentMethod, card, cardToken); `card` may hold it.
 - One GHL transaction can have several of our records: ticking "Save this card" re-creates the
   iPOSpays page and leaves the first attempt PENDING. Until 2026-12-05 verify picked any record by
   GHL id, found the stale PENDING one and answered "pending", so GHL showed "Error verifying payment"
   although the invoice was paid (by our `payment.captured`). Lookups now go through
   `findTransactionForGhl` (checkout's chargeId first, then a paid record, then the newest).
+- Invoice payments GHL opens without a `transactionId` are refused (2026-12-05, event
+  `checkout.refused`, customer asked to reload, nothing charged). Once, after abandoned attempts and
+  an edited invoice, GHL sent none: the card was charged, GHL answered 422, the invoice stayed unpaid
+  and the customer paid again. Setup (add card) requests never carry one and are not affected.
 - Not yet: free trials / $0 first payments, customer self-service card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
