@@ -121,6 +121,11 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   names iPOSpays returned (names only), and every `list_payment_methods` answer is logged as
   `query.list_payment_methods.result`. A re-save without expiry keeps the stored one. Unconfirmed that
   expiry is what GHL needs; if the card still doesn't show with an expiry, ask GHL support.
+- One GHL transaction can have several of our records: ticking "Save this card" re-creates the
+  iPOSpays page and leaves the first attempt PENDING. Until 2026-12-05 verify picked any record by
+  GHL id, found the stale PENDING one and answered "pending", so GHL showed "Error verifying payment"
+  although the invoice was paid (by our `payment.captured`). Lookups now go through
+  `findTransactionForGhl` (checkout's chargeId first, then a paid record, then the newest).
 - Not yet: free trials / $0 first payments, customer self-service card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.

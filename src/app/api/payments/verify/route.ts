@@ -1,13 +1,11 @@
 import { NextResponse } from 'next/server';
-import prisma from '@/lib/db';
+import { findTransactionForGhl } from '@/lib/transactions';
 
 export async function POST(request: Request) {
   try {
     const { transactionId } = await request.json();
 
-    const tx = await prisma.transaction.findFirst({
-      where: { ghlTransactionId: transactionId }
-    });
+    const tx = await findTransactionForGhl(transactionId);
 
     if (!tx) {
       return NextResponse.json({ status: 'not_found' });
