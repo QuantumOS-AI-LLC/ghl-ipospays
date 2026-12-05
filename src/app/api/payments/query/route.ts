@@ -104,17 +104,24 @@ async function handleListPaymentMethods(body: any) {
     where: { merchantId: merchant.id, ghlContactId: body.contactId, disabledAt: null },
     orderBy: { updatedAt: 'desc' },
   });
-  return NextResponse.json(
-    methods.map((m) => ({
-      id: m.id,
-      type: 'card',
-      title: m.cardType || 'Card',
-      subTitle: `**** **** **** ${m.last4 || '????'}`,
-      expiry: m.expiry || '',
-      customerId: m.ghlContactId,
-      imageUrl: '',
-    })),
-  );
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || '';
+  const reply = methods.map((m) => ({
+    id: m.id,
+    type: 'card',
+    title: m.cardType || 'Card',
+    subTitle: `**** **** **** ${m.last4 || '????'}`,
+    expiry: m.expiry || '',
+    customerId: m.ghlContactId,
+    imageUrl: appUrl ? `${appUrl}/logo.png` : '',
+  }));
+  // What GHL was told (no tokens): shows whether a card GHL doesn't list was ever offered to it.
+  await logEvent({
+    type: 'query.list_payment_methods.result',
+    message: `${reply.length} card(s) for contact ${body.contactId}`,
+    locationId: body.locationId,
+    data: { contactId: body.contactId, cards: reply.map((c) => ({ id: c.id, title: c.title, subTitle: c.subTitle, expiry: c.expiry || null })) },
+  });
+  return NextResponse.json(reply);
 }
 
 async function handleChargePayment(body: any) {

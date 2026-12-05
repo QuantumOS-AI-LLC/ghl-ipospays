@@ -1,5 +1,5 @@
 import prisma from '@/lib/db';
-import ipospays, { savedCardFrom } from '@/lib/ipospays';
+import ipospays, { cardFieldNames, savedCardFrom } from '@/lib/ipospays';
 import ghlService, { GhlSubscriptionSnapshot, parseRecurring, Recurring } from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
 import { billingTimeOn, todayInBillingZone } from '@/lib/billingTime';
@@ -74,7 +74,10 @@ async function savePaymentMethod(merchantId: string, ghlContactId: string, card:
     // save means the card just worked, so a card marked as no longer working is usable again.
     const updated = await prisma.paymentMethod.update({
       where: { id: existing.id },
-      data: { cardType: card.cardType, last4: card.last4, expiry: card.expiry, disabledAt: null, disabledReason: null },
+      data: {
+        cardType: card.cardType ?? existing.cardType, last4: card.last4 ?? existing.last4,
+        expiry: card.expiry ?? existing.expiry, disabledAt: null, disabledReason: null,
+      },
     });
     if (existing.disabledAt) {
       await logEvent({
@@ -194,7 +197,11 @@ export async function saveCardFromSetup(txId: string): Promise<PaymentMethod | n
     type: 'card.saved',
     message: `${card.cardType ?? 'Card'} ****${card.last4 ?? '????'} saved for contact ${tx.ghlContactId}${tx.mode === 'payment' ? ' (from a payment)' : ''}`,
     locationId: tx.merchant.ghlLocationId, transactionId: tx.id,
-    data: { paymentMethodId: pm.id, contactId: tx.ghlContactId },
+    data: {
+      hasExpiry: !!card.expiry,
+      cardFields: cardFieldNames(status?.iposHPResponse ?? status),
+      paymentMethodId: pm.id, contactId: tx.ghlContactId,
+    },
   });
   return pm;
 }

@@ -54,15 +54,40 @@ export function safeShape(body: any, depth = 0): any {
 }
 
 // Card details a successful hosted-page payment returns (token is a vault reference, not card data).
+// Card expiry as GHL shows it ("MM/YY", as in GHL's list_payment_methods example), from the
+// formats iPOSpays might use: "1228", "12/28", "12/2028", "122028", "2028-12".
+export function normalizeExpiry(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  let m: RegExpMatchArray | null;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})$/))) return `${m[2].padStart(2, '0')}/${m[1].slice(-2)}`;
+  if ((m = s.match(/^(\d{1,2})\s*[\/-]\s*(\d{2}|\d{4})$/))) return `${m[1].padStart(2, '0')}/${m[2].slice(-2)}`;
+  if ((m = s.match(/^(\d{2})(\d{2}|\d{4})$/))) return `${m[1]}/${m[2].slice(-2)}`;
+  return null;
+}
+
+// Field names (never values) in iPOSpays' reply that look card-related, to find where it puts
+// the expiry if none of the names below match.
+export function cardFieldNames(statusData: any): string[] {
+  const hp = unwrapHp(statusData);
+  return hp && typeof hp === 'object' ? Object.keys(hp).filter((k) => /card|exp|brand|last|mask/i.test(k)) : [];
+}
+
 export function savedCardFrom(statusData: any) {
   const hp = unwrapHp(statusData);
   const token = hp?.cardToken;
   if (!token || token === 'none') return null;
+  const month = hp?.expiryMonth ?? hp?.expirationMonth ?? hp?.cardExpiryMonth;
+  const year = hp?.expiryYear ?? hp?.expirationYear ?? hp?.cardExpiryYear;
+  // iPOSpays sends "expireDate": "0731" (MMYY), seen in its webhook on 2026-12-05
+  const rawExpiry = hp?.expireDate ?? hp?.cardExpiry ?? hp?.expiryDate ?? hp?.cardExpiryDate ?? hp?.expDate ?? hp?.expirationDate
+    ?? hp?.expiry ?? hp?.cardExp ?? (month && year ? `${month}/${year}` : null);
   return {
     cardToken: String(token),
-    cardType: hp?.cardType ? String(hp.cardType) : null,
+    // Brand is in "label" (MASTERCARD); "cardType" can be just DEBIT/CREDIT
+    cardType: hp?.label ? String(hp.label) : hp?.cardType ? String(hp.cardType) : null,
     last4: hp?.cardLast4Digit ? String(hp.cardLast4Digit).slice(-4) : null,
-    expiry: hp?.cardExpiry || hp?.expiryDate ? String(hp.cardExpiry || hp.expiryDate) : null,
+    expiry: normalizeExpiry(rawExpiry),
   };
 }
 
