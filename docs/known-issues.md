@@ -99,9 +99,10 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   midnight UTC (the afternoon before in the US). Twice-weekly billing (e.g. Mon + Fri) = two weekly
   subscriptions with start dates on each day. The hourly n8n run charges them at ~9:05; Vercel's
   daily run (15:00 UTC = 8 AM Arizona) is only a next-day backup.
-- Dead saved cards (confirmed 2026-12-05): after a decline caused by a blocked card, iPOSpays rejects
-  that card token for good ("MTERR_008: Invalid Token", HTTP 400, no RRN), even once the card works
-  again. Saving the card again gives a new token that works. The app now:
+- Rejected saved cards (2026-12-05): while a card was blocked, iPOSpays answered "MTERR_008: Invalid
+  Token" (HTTP 400, no RRN) for its saved token. Saving the card again (a payment with "Save this
+  card") returned the SAME token, so it's not yet known whether the token recovers by itself once the
+  card is unblocked or only after a new save. The app:
   - marks the `PaymentMethod` `disabledAt` / `disabledReason` on that reply (`isDeadCardReply`,
     event `card.disabled`), and refuses later charges on it without calling iPOSpays;
   - leaves it out of `list_payment_methods` (GHL stops offering it) and refuses it for
@@ -109,7 +110,9 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   - skips renewals on it (no retries burned); the admin overview lists those subscriptions;
   - admin "Switch card" moves a subscription to another working card of the same contact, resets
     failed tries, reactivates an `unpaid` one (tells GHL), and the next run charges anything due.
-  Cards that died before this change are marked on their next rejected charge.
+  - clears the mark when the same card is saved again (same token → `savePaymentMethod` re-enables
+    the row, event `card.reenabled`); a different token creates a new row instead.
+  Cards rejected before this change are marked on their next rejected charge.
 - Not yet: free trials / $0 first payments, customer self-service card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.

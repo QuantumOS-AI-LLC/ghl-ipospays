@@ -70,10 +70,20 @@ async function savePaymentMethod(merchantId: string, ghlContactId: string, card:
     where: { merchantId, ghlContactId, cardToken: card.cardToken },
   });
   if (existing) {
-    return prisma.paymentMethod.update({
+    // iPOSpays can hand back the same token when a card is saved again (seen 2026-12-05). A fresh
+    // save means the card just worked, so a card marked as no longer working is usable again.
+    const updated = await prisma.paymentMethod.update({
       where: { id: existing.id },
-      data: { cardType: card.cardType, last4: card.last4, expiry: card.expiry },
+      data: { cardType: card.cardType, last4: card.last4, expiry: card.expiry, disabledAt: null, disabledReason: null },
     });
+    if (existing.disabledAt) {
+      await logEvent({
+        type: 'card.reenabled', ok: true,
+        message: `${updated.cardType ?? 'Card'} ****${updated.last4 ?? '????'} saved again; usable again`,
+        data: { paymentMethodId: updated.id, contactId: updated.ghlContactId, disabledSince: existing.disabledAt.toISOString() },
+      });
+    }
+    return updated;
   }
   return prisma.paymentMethod.create({ data: { merchantId, ghlContactId, ...card } });
 }
