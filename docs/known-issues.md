@@ -49,7 +49,9 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   returns `subscriptionStatus` + `subscriptionSnapshot` so GHL marks it active.
 - Renewals: `/api/cron/subscriptions` runs daily (vercel.json, needs env `CRON_SECRET`),
   charges due subscriptions with iPOS Transact + card token and sends `subscription.charged`.
-  Three failed daily attempts mark it `unpaid` (`subscription.updated`).
+  Three failed attempts mark it `unpaid` (`subscription.updated`). Since the job runs hourly (n8n),
+  a failed renewal waits 23 h after its last failed try (`RETRY_GAP_MS`), so the three tries span
+  about 3 days. Before 2026-12-06 they ran an hour apart. "Charge renewal now" in the admin skips the wait.
   Manual test run: `/api/cron/subscriptions?key=<CRON_SECRET>&renewNow=<subscription id>` makes that
   subscription due now and runs the job (event `cron.renew_now`).
 - queryUrl also handles `list_payment_methods`, `charge_payment`, `create_subscription`,
@@ -97,7 +99,18 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   midnight UTC (the afternoon before in the US). Twice-weekly billing (e.g. Mon + Fri) = two weekly
   subscriptions with start dates on each day. The hourly n8n run charges them at ~9:05; Vercel's
   daily run (15:00 UTC = 8 AM Arizona) is only a next-day backup.
-- Not yet: free trials / $0 first payments, customer card updates, refunds of renewals.
+- Dead saved cards (confirmed 2026-12-05): after a decline caused by a blocked card, iPOSpays rejects
+  that card token for good ("MTERR_008: Invalid Token", HTTP 400, no RRN), even once the card works
+  again. Saving the card again gives a new token that works. The app now:
+  - marks the `PaymentMethod` `disabledAt` / `disabledReason` on that reply (`isDeadCardReply`,
+    event `card.disabled`), and refuses later charges on it without calling iPOSpays;
+  - leaves it out of `list_payment_methods` (GHL stops offering it) and refuses it for
+    `create_subscription`;
+  - skips renewals on it (no retries burned); the admin overview lists those subscriptions;
+  - admin "Switch card" moves a subscription to another working card of the same contact, resets
+    failed tries, reactivates an `unpaid` one (tells GHL), and the next run charges anything due.
+  Cards that died before this change are marked on their next rejected charge.
+- Not yet: free trials / $0 first payments, customer self-service card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
 

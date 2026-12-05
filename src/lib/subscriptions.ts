@@ -9,6 +9,9 @@ import type { Subscription, PaymentMethod, MerchantIntegration } from '@prisma/c
 // it saves the card on the first payment, charges each renewal and reports results to GHL.
 
 const MAX_FAILED_ATTEMPTS = 3; // daily retries before the subscription is marked unpaid
+// The renewal job runs hourly (n8n), so a failed renewal waits this long before the next try.
+// 23 h rather than 24 so the next day's run at about the same hour still picks it up.
+const RETRY_GAP_MS = 23 * 3600_000;
 
 const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 const cents = (dollars: number) => Math.round(dollars * 100);
@@ -200,6 +203,24 @@ export async function chargeSavedCard(opts: {
   subscriptionId?: string | null;
   ghlContactId?: string | null; // the payer; defaults to the card's contact
 }): Promise<ChargeResult> {
+  if (opts.paymentMethod.disabledAt) {
+    const message = 'This saved card no longer works at iPOSpays and has to be saved again';
+    const tx = await prisma.transaction.create({
+      data: {
+        merchantId: opts.merchant.id, ghlTransactionId: opts.ghlTransactionId || null, ghlInvoiceId: 'N/A',
+        ghlContactId: opts.ghlContactId || opts.paymentMethod.ghlContactId, ghlSubscriptionId: opts.ghlSubscriptionId || null,
+        subscriptionId: opts.subscriptionId || null, mode: opts.mode, amount: opts.amount, currency: opts.currency || 'USD',
+        status: 'FAILED',
+      },
+    });
+    await logEvent({
+      type: 'charge', ok: false, message: `${opts.mode} $${opts.amount} on ****${opts.paymentMethod.last4 ?? '????'}: not sent (${message})`,
+      locationId: opts.merchant.ghlLocationId, transactionId: tx.id, subscriptionId: opts.subscriptionId,
+      ghlTransactionId: opts.ghlTransactionId, ghlSubscriptionId: opts.ghlSubscriptionId,
+    });
+    return { approved: false, message, tx, chargeId: tx.id.replace(/-/g, ''), amountCents: cents(opts.amount), chargedAt: unix(new Date()) };
+  }
+
   const tx = await prisma.transaction.create({
     data: {
       merchantId: opts.merchant.id,
@@ -233,6 +254,19 @@ export async function chargeSavedCard(opts: {
       ghlTransactionId: opts.ghlTransactionId, ghlSubscriptionId: opts.ghlSubscriptionId,
       data: { rrn: res.rrn, iposTransactionId: res.transactionId, responseCode: res.responseCode, httpStatus: res.httpStatus },
     });
+    if (!res.approved && isDeadCardReply(res.message)) {
+      await prisma.paymentMethod.update({
+        where: { id: opts.paymentMethod.id },
+        data: { disabledAt: new Date(), disabledReason: String(res.message).slice(0, 300) },
+      });
+      await logEvent({
+        type: 'card.disabled', ok: false,
+        message: `${opts.paymentMethod.cardType ?? 'Card'} ****${opts.paymentMethod.last4 ?? '????'} rejected by iPOSpays (${res.message}); it must be saved again`,
+        locationId: opts.merchant.ghlLocationId, transactionId: tx.id, subscriptionId: opts.subscriptionId,
+        ghlSubscriptionId: opts.ghlSubscriptionId,
+        data: { paymentMethodId: opts.paymentMethod.id, contactId: opts.paymentMethod.ghlContactId },
+      });
+    }
     return {
       approved: res.approved,
       message: res.message,
@@ -253,13 +287,36 @@ export async function chargeSavedCard(opts: {
   }
 }
 
+/**
+ * True when iPOSpays says the saved card token itself is no longer valid. Seen 2026-12-05: after a
+ * decline caused by a blocked card, every later charge got "MTERR_008: Invalid Token" even once the
+ * card worked again; saving the card again (new token) fixed it. Retrying such a card is pointless.
+ */
+export function isDeadCardReply(message: string | null | undefined) {
+  return /MTERR_008|invalid token/i.test(String(message || ''));
+}
+
 // Charges one due renewal and reports the result to GHL.
-export async function chargeRenewal(subId: string) {
+export async function chargeRenewal(subId: string, opts: { force?: boolean } = {}) {
   const sub = await prisma.subscription.findUnique({
     where: { id: subId },
     include: { merchant: true, paymentMethod: true },
   });
   if (!sub || (sub.status !== 'active' && sub.status !== 'trialing') || sub.nextChargeAt > new Date()) return null;
+
+  // A card iPOSpays no longer accepts is skipped until the subscription is switched to a newly
+  // saved card (admin portal). The admin overview lists these.
+  if (sub.paymentMethod.disabledAt) return null;
+
+  // After a failed try, wait about a day before the next one (unless an admin forces it)
+  if (!opts.force && sub.failedAttempts > 0) {
+    const lastFail = await prisma.transaction.findFirst({
+      where: { subscriptionId: sub.id, mode: 'renewal', status: 'FAILED' },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (lastFail && Date.now() - lastFail.createdAt.getTime() < RETRY_GAP_MS) return null;
+  }
 
   const result = await chargeSavedCard({
     merchant: sub.merchant,
@@ -350,6 +407,7 @@ export async function chargeDueSubscriptions(limit = 50) {
 export async function createSubscriptionFromGhl(merchant: MerchantIntegration, body: any) {
   const pm = await prisma.paymentMethod.findFirst({ where: { id: body.paymentMethodId, merchantId: merchant.id } });
   if (!pm) return { failed: true, message: 'Payment method not found' };
+  if (pm.disabledAt) return { failed: true, message: 'This saved card no longer works; save the card again and use the new one' };
 
   const found = recurringFromProductDetails(body.productDetails);
   const { productId, priceId } = found;

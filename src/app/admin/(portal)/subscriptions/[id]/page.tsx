@@ -6,7 +6,7 @@ import LocalTime from '../../../_components/LocalTime';
 import EventList from '../../../_components/EventList';
 import ConfirmButton from '../../../_components/ConfirmButton';
 import { Badge, Card, PageTitle, Table, Td, money } from '../../../_components/ui';
-import { cancelSubscriptionAction, renewNowAction } from '../../actions';
+import { cancelSubscriptionAction, renewNowAction, switchCardAction } from '../../actions';
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -24,7 +24,7 @@ export default async function SubscriptionPage({ params }: { params: Promise<{ i
     where: { id },
     include: {
       merchant: { select: { ghlLocationId: true } },
-      paymentMethod: { select: { cardType: true, last4: true, expiry: true } },
+      paymentMethod: { select: { cardType: true, last4: true, expiry: true, ghlContactId: true, disabledAt: true, disabledReason: true } },
       transactions: { orderBy: { createdAt: 'desc' }, take: 50 },
     },
   });
@@ -34,6 +34,18 @@ export default async function SubscriptionPage({ params }: { params: Promise<{ i
     orderBy: { createdAt: 'desc' }, take: 100,
   });
   const live = sub.status === 'active' || sub.status === 'trialing';
+  const switchable = live || sub.status === 'unpaid';
+  // Other working cards saved for the same contact
+  const otherCards = switchable
+    ? await prisma.paymentMethod.findMany({
+        where: {
+          merchantId: sub.merchantId, ghlContactId: sub.ghlContactId ?? sub.paymentMethod.ghlContactId,
+          disabledAt: null, id: { not: sub.paymentMethodId },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, cardType: true, last4: true, expiry: true, createdAt: true },
+      })
+    : [];
 
   return (
     <>
@@ -46,11 +58,44 @@ export default async function SubscriptionPage({ params }: { params: Promise<{ i
             <Row label="Charged">{sub.cyclesCharged}{sub.totalCycles ? ` of ${sub.totalCycles}` : ' (until canceled)'}</Row>
             <Row label="Failed tries">{sub.failedAttempts}</Row>
             {sub.lastError && <Row label="Last error">{sub.lastError}</Row>}
-            <Row label="Card">{sub.paymentMethod.cardType ?? 'Card'} ****{sub.paymentMethod.last4 ?? '????'}{sub.paymentMethod.expiry ? ` · ${sub.paymentMethod.expiry}` : ''}</Row>
+            <Row label="Card">
+              {sub.paymentMethod.cardType ?? 'Card'} ****{sub.paymentMethod.last4 ?? '????'}{sub.paymentMethod.expiry ? ` · ${sub.paymentMethod.expiry}` : ''}
+              {sub.paymentMethod.disabledAt && <span className="block text-xs text-red-600">No longer works — save the card again, then switch</span>}
+            </Row>
             <Row label="Contact"><span className="font-mono text-xs">{sub.ghlContactId || '—'}</span></Row>
             <Row label="Location"><span className="font-mono text-xs">{sub.merchant.ghlLocationId}</span></Row>
             <Row label="Started"><LocalTime value={sub.createdAt} /></Row>
           </Card>
+          {sub.paymentMethod.disabledAt && switchable && (
+            <Card title="Card needs to be saved again">
+              <p className="text-sm text-slate-700">
+                iPOSpays stopped accepting this saved card ({sub.paymentMethod.disabledReason || 'invalid token'}), so renewals are paused.
+                Ask the customer to save the card again (GHL contact → Add New card, or pay with “Save this card” ticked), then switch below.
+                Anything already due is charged on the next hourly run.
+              </p>
+            </Card>
+          )}
+          {switchable && (
+            <Card title="Switch card">
+              {otherCards.length ? (
+                <form action={switchCardAction} className="space-y-2">
+                  <input type="hidden" name="subscriptionId" value={sub.id} />
+                  <select name="paymentMethodId" required className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white">
+                    {otherCards.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.cardType ?? 'Card'} ****{c.last4 ?? '????'}{c.expiry ? ` · ${c.expiry}` : ''} · saved {c.createdAt.toISOString().slice(0, 10)}
+                      </option>
+                    ))}
+                  </select>
+                  <ConfirmButton message="Charge this subscription to the selected card from now on? Failed tries are reset; anything already due is charged on the next run.">
+                    Use this card
+                  </ConfirmButton>
+                </form>
+              ) : (
+                <p className="text-sm text-slate-500">No other working card is saved for this contact yet.</p>
+              )}
+            </Card>
+          )}
           {live && (
             <Card title="Actions">
               <div className="flex flex-wrap gap-2">
