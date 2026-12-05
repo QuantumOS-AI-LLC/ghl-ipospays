@@ -113,6 +113,14 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   - clears the mark when the same card is saved again (same token → `savePaymentMethod` re-enables
     the row, event `card.reenabled`); a different token creates a new row instead.
   Cards rejected before this change are marked on their next rejected charge.
+- Saved card missing from GHL's Cards on File / recurring-invoice "Saved Card" picker (2026-12-05) while
+  GHL's manual Charge screen shows it. Cards were sent to GHL with an empty `expiry` (GHL's example has
+  `"12/25"`) and no `imageUrl`. Now `savedCardFrom` reads the expiry from more iPOSpays field names and
+  sends it as MM/YY (iPOSpays' field is `expireDate`, MMYY, e.g. "0731"; brand is `label`, since
+  `cardType` can be just DEBIT), `imageUrl` is the app logo, `card.saved` logs `hasExpiry` + the card-related field
+  names iPOSpays returned (names only), and every `list_payment_methods` answer is logged as
+  `query.list_payment_methods.result`. A re-save without expiry keeps the stored one. Unconfirmed that
+  expiry is what GHL needs; if the card still doesn't show with an expiry, ask GHL support.
 - Not yet: free trials / $0 first payments, customer self-service card updates, refunds of renewals.
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
