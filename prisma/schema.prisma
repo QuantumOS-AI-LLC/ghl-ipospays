@@ -59,6 +59,10 @@ model PaymentMethod {
   cardType            String?
   last4               String?
   expiry              String?   // MM/YY when iPOSpays returns it
+  // Set when iPOSpays rejects the card token ("MTERR_008: Invalid Token"), which happens for good
+  // after a decline or a card block. The card then has to be saved again.
+  disabledAt          DateTime?
+  disabledReason      String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   subscriptions       Subscription[]

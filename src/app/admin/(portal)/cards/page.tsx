@@ -15,7 +15,7 @@ export default async function Cards({ searchParams }: { searchParams: Promise<Re
     where: q ? { OR: [{ ghlContactId: q }, { last4: q }] } : {},
     orderBy: { createdAt: 'desc' }, skip: (page - 1) * PAGE, take: PAGE + 1,
     select: {
-      id: true, ghlContactId: true, cardType: true, last4: true, expiry: true, createdAt: true,
+      id: true, ghlContactId: true, cardType: true, last4: true, expiry: true, createdAt: true, disabledAt: true,
       merchant: { select: { ghlLocationId: true } },
       _count: { select: { subscriptions: true } },
     },
@@ -28,10 +28,11 @@ export default async function Cards({ searchParams }: { searchParams: Promise<Re
         <button className="bg-slate-900 text-white rounded-lg px-3 py-1.5 text-sm">Search</button>
       </form>
       <Card>
-        <Table head={['Card', 'Expires', 'Contact', 'Location', 'Subscriptions', 'Saved']} empty={!rows.length}>
+        <Table head={['Card', 'Status', 'Expires', 'Contact', 'Location', 'Subscriptions', 'Saved']} empty={!rows.length}>
           {rows.slice(0, PAGE).map((c) => (
             <tr key={c.id}>
               <Td>{c.cardType ?? 'Card'} ****{c.last4 ?? '????'}</Td>
+              <Td>{c.disabledAt ? <span className="text-red-600 text-xs">no longer works</span> : <span className="text-emerald-700 text-xs">ok</span>}</Td>
               <Td>{c.expiry || '—'}</Td>
               <Td mono>{c.ghlContactId}</Td>
               <Td mono>{c.merchant.ghlLocationId}</Td>

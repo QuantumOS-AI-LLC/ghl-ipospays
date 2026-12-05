@@ -100,7 +100,8 @@ async function handleListPaymentMethods(body: any) {
   const merchant = await merchantFor(body.locationId);
   if (!merchant || !body.contactId) return NextResponse.json([]);
   const methods = await prisma.paymentMethod.findMany({
-    where: { merchantId: merchant.id, ghlContactId: body.contactId },
+    // Cards iPOSpays no longer accepts aren't offered (they'd only fail)
+    where: { merchantId: merchant.id, ghlContactId: body.contactId, disabledAt: null },
     orderBy: { updatedAt: 'desc' },
   });
   return NextResponse.json(

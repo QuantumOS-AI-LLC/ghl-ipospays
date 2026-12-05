@@ -48,12 +48,17 @@ async function loadOverview(now: number) {
       where: { ok: false, createdAt: { gte: new Date(now - 86400_000) } },
       orderBy: { createdAt: 'desc' }, take: 8,
     }),
+    prisma.subscription.findMany({
+      where: { status: { in: ['active', 'trialing', 'unpaid'] }, paymentMethod: { disabledAt: { not: null } } },
+      include: { paymentMethod: { select: { cardType: true, last4: true, disabledAt: true } } },
+      orderBy: { nextChargeAt: 'asc' }, take: 20,
+    }),
   ]);
 }
 
 export default async function Overview() {
   await requireAdmin();
-  const [day, week, activeSubs, dueSoon, troubled, stuck, recentFailures] = await loadOverview(currentTime());
+  const [day, week, activeSubs, dueSoon, troubled, stuck, recentFailures, deadCards] = await loadOverview(currentTime());
 
   return (
     <>
@@ -63,8 +68,26 @@ export default async function Overview() {
         <Stat label="Paid, last 24 h" value={money(day.sum)} sub={`${day.count} payments · ${day.failed} failed`} />
         <Stat label="Paid, last 7 days" value={money(week.sum)} sub={`${week.count} payments · ${week.failed} failed`} />
         <Stat label="Active subscriptions" value={String(activeSubs)} />
-        <Stat label="Needs attention" value={String(troubled.length + stuck.length)} sub="failed renewals + stuck payments" />
+        <Stat label="Needs attention" value={String(troubled.length + stuck.length + deadCards.length)} sub="failed renewals, stuck payments, dead cards" />
       </div>
+
+      {deadCards.length > 0 && (
+        <div className="mb-6">
+          <Card title="Subscriptions paused: saved card must be saved again">
+            <Table head={['Card', 'Stopped working', 'Contact', 'Amount', 'Subscription']}>
+              {deadCards.map((s) => (
+                <tr key={s.id}>
+                  <Td>{s.paymentMethod.cardType ?? 'Card'} ****{s.paymentMethod.last4 ?? '????'}</Td>
+                  <Td><LocalTime value={s.paymentMethod.disabledAt} /></Td>
+                  <Td mono>{s.ghlContactId || '—'}</Td>
+                  <Td>{money(s.amount, s.currency)}</Td>
+                  <Td mono><Link className="text-indigo-600" href={`/admin/subscriptions/${s.id}`}>{s.ghlSubscriptionId}</Link></Td>
+                </tr>
+              ))}
+            </Table>
+          </Card>
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-6">
         <Card title="Renewals due in the next 48 h" right={<Link className="text-xs text-indigo-600" href="/admin/subscriptions">All subscriptions</Link>}>
