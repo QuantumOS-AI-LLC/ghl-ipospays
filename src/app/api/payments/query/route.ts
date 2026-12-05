@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import ipospays from '@/lib/ipospays';
-import { findTransactionByIposRef } from '@/lib/transactions';
+import { findTransactionForGhl } from '@/lib/transactions';
 import ghlService, { isTrustedProviderKey, PROVIDER_KEY_IS_PRIVATE } from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
 import {
@@ -184,24 +184,16 @@ async function handleCancelSubscription(body: any) {
 }
 
 async function handleVerify(ghlTransactionId: string, chargeId?: string) {
-  let tx = ghlTransactionId
-    ? await prisma.transaction.findFirst({
-        where: { ghlTransactionId },
-        include: { merchant: true }
-      })
-    : null;
-
-  // Transactions started without a GHL transaction ID are found via the chargeId our
-  // iframe reported (our iPOSpays reference); link them to GHL's ID now.
-  if (!tx && chargeId) {
-    tx = await findTransactionByIposRef(chargeId);
-    if (tx && !tx.ghlTransactionId && ghlTransactionId) {
-      tx = await prisma.transaction.update({
-        where: { id: tx.id },
-        data: { ghlTransactionId },
-        include: { merchant: true }
-      });
-    }
+  // A GHL transaction can have several attempts (e.g. "Save this card" re-creates the page);
+  // use the one the checkout reported, else the paid one.
+  let tx = await findTransactionForGhl(ghlTransactionId, chargeId);
+  // Transactions started without a GHL transaction ID: link them to GHL's ID now.
+  if (tx && !tx.ghlTransactionId && ghlTransactionId) {
+    tx = await prisma.transaction.update({
+      where: { id: tx.id },
+      data: { ghlTransactionId },
+      include: { merchant: true }
+    });
   }
 
   if (!tx) {
@@ -263,10 +255,7 @@ async function handleVerify(ghlTransactionId: string, chargeId?: string) {
 }
 
 async function handleRefund(ghlTransactionId: string, amount: number, chargeId: string) {
-  const tx = await prisma.transaction.findFirst({
-    where: { ghlTransactionId },
-    include: { merchant: true }
-  });
+  const tx = await findTransactionForGhl(ghlTransactionId, chargeId);
 
   if (!tx || !tx.merchant) {
     return NextResponse.json({ success: false, message: 'Transaction or merchant not found' });
