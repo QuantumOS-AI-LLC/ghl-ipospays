@@ -2,6 +2,7 @@ import prisma from '@/lib/db';
 import ipospays, { cardFieldNames, savedCardFrom } from '@/lib/ipospays';
 import ghlService, { GhlSubscriptionSnapshot, parseRecurring, Recurring } from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
+import { linkInvoiceSchedule } from '@/lib/invoiceAutoCharge';
 import { billingTimeOn, todayInBillingZone } from '@/lib/billingTime';
 import type { Subscription, PaymentMethod, MerchantIntegration } from '@prisma/client';
 
@@ -193,6 +194,14 @@ export async function saveCardFromSetup(txId: string): Promise<PaymentMethod | n
     return null;
   }
   const pm = await savePaymentMethod(tx.merchantId, tx.ghlContactId, card);
+  // Invoice from a recurring schedule with Customer Card auto-pay: later invoices of that
+  // schedule are charged with this card by the hourly run (GHL never charges custom providers).
+  if (tx.mode === 'payment' && tx.ghlScheduleId) {
+    await linkInvoiceSchedule({
+      merchantId: tx.merchantId, ghlScheduleId: tx.ghlScheduleId, ghlContactId: tx.ghlContactId,
+      paymentMethodId: pm.id, invoiceId: tx.ghlInvoiceId || '', locationId: tx.merchant.ghlLocationId,
+    }).catch((err) => console.error('Linking the invoice schedule failed:', err));
+  }
   await logEvent({
     type: 'card.saved',
     message: `${card.cardType ?? 'Card'} ****${card.last4 ?? '????'} saved for contact ${tx.ghlContactId}${tx.mode === 'payment' ? ' (from a payment)' : ''}`,
@@ -214,8 +223,9 @@ export async function chargeSavedCard(opts: {
   paymentMethod: PaymentMethod;
   amount: number; // dollars
   currency?: string;
-  mode: 'renewal' | 'payment' | 'subscription';
+  mode: 'renewal' | 'payment' | 'subscription' | 'invoice';
   ghlTransactionId?: string | null;
+  ghlInvoiceId?: string | null; // invoice auto-charges
   ghlSubscriptionId?: string | null;
   subscriptionId?: string | null;
   ghlContactId?: string | null; // the payer; defaults to the card's contact
@@ -224,7 +234,7 @@ export async function chargeSavedCard(opts: {
     const message = 'This saved card no longer works at iPOSpays and has to be saved again';
     const tx = await prisma.transaction.create({
       data: {
-        merchantId: opts.merchant.id, ghlTransactionId: opts.ghlTransactionId || null, ghlInvoiceId: 'N/A',
+        merchantId: opts.merchant.id, ghlTransactionId: opts.ghlTransactionId || null, ghlInvoiceId: opts.ghlInvoiceId || 'N/A',
         ghlContactId: opts.ghlContactId || opts.paymentMethod.ghlContactId, ghlSubscriptionId: opts.ghlSubscriptionId || null,
         subscriptionId: opts.subscriptionId || null, mode: opts.mode, amount: opts.amount, currency: opts.currency || 'USD',
         status: 'FAILED',
@@ -242,7 +252,7 @@ export async function chargeSavedCard(opts: {
     data: {
       merchantId: opts.merchant.id,
       ghlTransactionId: opts.ghlTransactionId || null,
-      ghlInvoiceId: 'N/A',
+      ghlInvoiceId: opts.ghlInvoiceId || 'N/A',
       ghlContactId: opts.ghlContactId || opts.paymentMethod.ghlContactId,
       ghlSubscriptionId: opts.ghlSubscriptionId || null,
       subscriptionId: opts.subscriptionId || null,

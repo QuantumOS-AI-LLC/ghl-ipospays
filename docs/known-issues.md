@@ -141,6 +141,37 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
 - Saved-card charges authenticate with `IPOSPAYS_API_KEY` + `IPOSPAYS_SECRET_KEY` when set,
   else the merchant / `IPOSPAYS_AUTH_TOKEN` token. Tokenization must be enabled on the TPN.
 
+## Recurring invoices: automatic charging (added 2026-12)
+
+GHL never charges a custom provider for recurring invoices. Tested 2026-12-06: GHL created invoice
+#000731 of a Customer Card auto-pay schedule and called nothing at all on our queryUrl. GHL support
+confirmed it: only Stripe Connect is charged automatically, and other providers must record payments.
+So this app does it (`src/lib/invoiceAutoCharge.ts`, run from the hourly cron):
+- The customer pays the first invoice by hand. The checkout sees Customer Card auto-pay
+  (`invoiceAutoPay`), stores `Transaction.ghlScheduleId`, saves the card, and links schedule → card
+  (`InvoiceSchedule`, event `invoice.link`). If a later invoice is paid by hand with another card,
+  the link moves to that card.
+- Each run lists the location's schedules. For linked schedules that still have Customer Card
+  auto-pay, it takes invoices created after the link that are sent/partially_paid with an amount due.
+  It re-reads each one, charges `amountDue` on the linked card (`chargeSavedCard`, mode `invoice`),
+  then records the payment in GHL: `POST /invoices/{id}/record-payment`, mode `card`, brand, last 4,
+  RRN in the notes. This needs the **`invoices.write`** scope. In GHL the payment shows as recorded
+  by card, not under the iPOSpays provider (GHL only links payments it starts itself).
+- `InvoiceCharge` has one row per invoice (unique), created as `charging` before money moves, so an
+  invoice is never charged twice.
+  - `charged` = paid but not yet recorded in GHL. Later runs only retry the recording.
+  - Declines retry after 23 h, three tries in all, then `gave_up`. A card iPOSpays rejected is not charged.
+  - `skipped` = paid or voided meanwhile, contact mismatch, or not USD.
+  - A row stuck in `charging` means a run stopped mid-charge. Check iPOSpays by hand.
+  - Events: `invoice.autocharge`, `invoice.recorded`.
+- The checkout refuses a manual payment of an invoice that is charging, charged or recorded
+  (`checkout.refused`).
+- Schedules whose first invoice was paid before this feature have no link and are never charged.
+  Env `INVOICE_AUTOCHARGE=off` stops it.
+- Reconnecting the app (OAuth again, e.g. for a new scope) no longer re-posts the provider config
+  when the location already has one (event `ghl.connect`). Re-posting it is the likely cause of the
+  2026-12-02 "Config for custom provider not found" on older subscriptions.
+
 ## Stuck PENDING payments (added 2026-12)
 
 The cleanup run (`reconcilePending`, inside the cron) re-checks PENDING checkouts for 72 h. An

@@ -12,8 +12,9 @@ export async function GET(request: Request) {
   const redirectUri = process.env.GHL_REDIRECT_URI;
   
   // Scopes required for custom payment provider
-  // products/prices.readonly lets us read a subscription's billing interval
-  const scopes = 'payments/custom-provider.write payments/custom-provider.readonly products/prices.readonly invoices.readonly invoices/schedule.readonly';
+  // products/prices.readonly lets us read a subscription's billing interval;
+  // invoices.write records automatic recurring-invoice charges as paid (invoiceAutoCharge)
+  const scopes = 'payments/custom-provider.write payments/custom-provider.readonly products/prices.readonly invoices.readonly invoices.write invoices/schedule.readonly';
   
   const authUrl = `https://marketplace.gohighlevel.com/oauth/chooselocation?response_type=code&redirect_uri=${encodeURIComponent(redirectUri || '')}&client_id=${clientId}&scope=${encodeURIComponent(scopes)}`;
 
