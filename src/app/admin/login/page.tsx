@@ -1,12 +1,13 @@
 import { redirect } from 'next/navigation';
-import { getAdmin, loginReady } from '@/lib/admin/auth';
+import { getAdmin, loginReady, safeNext } from '@/lib/admin/auth';
 import { sendLinkAction } from './actions';
 
 export const metadata = { title: 'Sign in · iPOSpays admin', robots: { index: false, follow: false } };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ sent?: string; invalid?: string }> }) {
-  if (await getAdmin()) redirect('/admin');
-  const { sent, invalid } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ sent?: string; invalid?: string; next?: string }> }) {
+  const { sent, invalid, next } = await searchParams;
+  const back = safeNext(next);
+  if (await getAdmin()) redirect(back || '/admin');
   const ready = loginReady();
 
   return (
@@ -32,6 +33,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         )}
 
         <form action={sendLinkAction} className="mt-6 space-y-3">
+          {back && <input type="hidden" name="next" value={back} />}
           <label className="block text-sm font-medium text-slate-700" htmlFor="email">Email</label>
           <input
             id="email" name="email" type="email" required autoComplete="email"

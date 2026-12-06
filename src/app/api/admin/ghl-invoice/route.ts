@@ -9,7 +9,7 @@ import ghlService from '@/lib/ghl';
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const secret = process.env.CRON_SECRET;
-  const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || url.searchParams.get('key');
+  const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!secret || given !== secret) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

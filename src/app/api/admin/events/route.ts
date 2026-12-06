@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 
 // Read-only view of recent payment activity for troubleshooting (Vercel's free plan keeps logs
-// for about an hour). Protected by CRON_SECRET: send "Authorization: Bearer <CRON_SECRET>" or
-// ?key=<CRON_SECRET>. Never returns card tokens.
+// for about an hour). Protected by CRON_SECRET: send "Authorization: Bearer <CRON_SECRET>" (a key in the URL is refused,
+// so it never lands in browser history or request logs). Never returns card tokens.
 //   ?limit=100        number of events (max 500)
 //   ?type=charge      only one event type
 //   ?sub=<id>         one subscription (GHL or our id)
@@ -11,7 +11,7 @@ import prisma from '@/lib/db';
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const secret = process.env.CRON_SECRET;
-  const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || url.searchParams.get('key');
+  const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!secret || given !== secret) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

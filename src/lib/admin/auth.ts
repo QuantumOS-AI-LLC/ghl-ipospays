@@ -15,8 +15,8 @@ const LINK_MINUTES = 15;
 const SESSION_DAYS = 7;
 const LINKS_PER_HOUR = 5;
 
-const hash = (token: string) => createHash('sha256').update(token).digest('hex');
-const newToken = () => randomBytes(32).toString('base64url');
+export const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+export const newToken = () => randomBytes(32).toString('base64url');
 const normalize = (email: string) => email.trim().toLowerCase();
 
 export function allowedEmails(): string[] {
@@ -27,6 +27,12 @@ export function isAllowed(email: string) {
   return allowedEmails().includes(normalize(email));
 }
 
+/** A page to return to after sign-in: only paths inside the admin portal (never another site). */
+export function safeNext(next: unknown): string | null {
+  const v = typeof next === 'string' ? next : '';
+  return v.startsWith('/admin/') && !v.startsWith('//') && !v.includes('\\') ? v : null;
+}
+
 export function loginReady() {
   return allowedEmails().length > 0 && mailConfigured();
 }
@@ -35,7 +41,7 @@ export function loginReady() {
  * Emails a one-time sign-in link to an allowed address. Says nothing about whether the address
  * is allowed (the caller shows the same message either way). Max 5 links per address per hour.
  */
-export async function requestLoginLink(rawEmail: string): Promise<void> {
+export async function requestLoginLink(rawEmail: string, next?: string | null): Promise<void> {
   const email = normalize(rawEmail);
   if (!email || !isAllowed(email) || !mailConfigured()) return;
 
@@ -50,7 +56,8 @@ export async function requestLoginLink(rawEmail: string): Promise<void> {
   });
 
   const base = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '');
-  const link = `${base}/admin/login/verify?token=${encodeURIComponent(token)}`;
+  const back = safeNext(next);
+  const link = `${base}/admin/login/verify?token=${encodeURIComponent(token)}${back ? `&next=${encodeURIComponent(back)}` : ''}`;
   await sendMail(
     email,
     'Your iPOSpays admin sign-in link',
@@ -101,9 +108,12 @@ export const getAdmin = cache(async (): Promise<{ email: string } | null> => {
 });
 
 /** For admin pages and actions: the signed-in admin, or a redirect to the sign-in page. */
-export async function requireAdmin() {
+export async function requireAdmin(next?: string) {
   const admin = await getAdmin();
-  if (!admin) redirect('/admin/login');
+  if (!admin) {
+    const back = safeNext(next);
+    redirect(back ? `/admin/login?next=${encodeURIComponent(back)}` : '/admin/login');
+  }
   return admin;
 }
 

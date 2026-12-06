@@ -188,3 +188,40 @@ model InvoiceCharge {
 
   @@index([status])
 }
+
+// MCP connector (read-only admin tools at /api/mcp) signs in with OAuth: Claude registers itself
+// (McpClient), an admin approves it at /admin/connect after the usual email sign-in (McpAuthCode),
+// and gets tokens (McpToken). Only SHA-256 hashes of codes and tokens are stored.
+model McpClient {
+  id                  String   @id @default(uuid())
+  clientId            String   @unique
+  name                String?
+  redirectUris        Json
+  createdAt           DateTime @default(now())
+}
+
+model McpAuthCode {
+  id                  String   @id @default(uuid())
+  codeHash            String   @unique
+  clientId            String
+  redirectUri         String
+  codeChallenge       String
+  email               String
+  expiresAt           DateTime
+  usedAt              DateTime?
+  createdAt           DateTime @default(now())
+}
+
+model McpToken {
+  id                  String   @id @default(uuid())
+  tokenHash           String   @unique
+  kind                String   // access | refresh
+  clientId            String
+  email               String
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  lastUsedAt          DateTime?
+  createdAt           DateTime @default(now())
+
+  @@index([clientId])
+}
