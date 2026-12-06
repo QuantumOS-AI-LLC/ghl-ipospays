@@ -6,6 +6,7 @@ import ghlService from '@/lib/ghl';
 import { logEvent } from '@/lib/events';
 import { chargeRenewal, subscriptionSnapshot } from '@/lib/subscriptions';
 import { requireAdmin } from '@/lib/admin/auth';
+import { retryInvoiceChargeNow } from '@/lib/invoiceAutoCharge';
 
 // Admin actions. Each one checks the session itself (a server action is a public endpoint),
 // only calls existing payment functions, and is written to the event log with the admin's email.
@@ -107,5 +108,40 @@ export async function switchCardAction(formData: FormData) {
       subscriptionSnapshot: subscriptionSnapshot(updated),
     }).catch(() => null);
   }
+  revalidatePath('/admin', 'layout');
+}
+
+/** Recurring invoices: charge a failed one now, or mark a charged one paid in GHL now. */
+export async function retryInvoiceAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = String(formData.get('invoiceChargeId') || '');
+  const row = await prisma.invoiceCharge.findUnique({ where: { id } });
+  if (!row) return;
+  const merchant = await prisma.merchantIntegration.findUnique({ where: { id: row.merchantId } });
+  const result = await retryInvoiceChargeNow(id);
+  await logEvent({
+    type: 'admin.invoice_retry', ok: ['recorded', 'charged'].includes(result.outcome),
+    message: `Invoice ${row.invoiceNumber ?? row.ghlInvoiceId} retried by ${admin.email}: ${result.outcome}${result.detail ? ` (${result.detail})` : ''}`,
+    locationId: merchant?.ghlLocationId, transactionId: row.transactionId,
+    data: { admin: admin.email, invoiceId: row.ghlInvoiceId, previousStatus: row.status },
+  });
+  revalidatePath('/admin', 'layout');
+}
+
+/** Recurring invoices: stop or resume automatic charging for one schedule. Nothing is deleted. */
+export async function toggleInvoiceScheduleAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = String(formData.get('invoiceScheduleId') || '');
+  const link = await prisma.invoiceSchedule.findUnique({ where: { id } });
+  if (!link) return;
+  const stop = !link.stoppedAt;
+  await prisma.invoiceSchedule.update({ where: { id }, data: { stoppedAt: stop ? new Date() : null } });
+  const merchant = await prisma.merchantIntegration.findUnique({ where: { id: link.merchantId } });
+  await logEvent({
+    type: stop ? 'admin.invoice_autocharge_stop' : 'admin.invoice_autocharge_resume', ok: true,
+    message: `Automatic charging ${stop ? 'stopped' : 'resumed'} for recurring schedule ${link.ghlScheduleId} by ${admin.email}`,
+    locationId: merchant?.ghlLocationId,
+    data: { admin: admin.email, scheduleId: link.ghlScheduleId, contactId: link.ghlContactId },
+  });
   revalidatePath('/admin', 'layout');
 }

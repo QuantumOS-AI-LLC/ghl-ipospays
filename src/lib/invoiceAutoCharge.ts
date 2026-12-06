@@ -63,7 +63,7 @@ export async function linkInvoiceSchedule(opts: {
 /** Runs from the hourly cron. Never throws; returns one line per invoice it looked at. */
 export async function chargeDueInvoices(): Promise<InvoiceChargeResult[]> {
   if ((process.env.INVOICE_AUTOCHARGE || '').toLowerCase() === 'off') return [];
-  const links = await prisma.invoiceSchedule.findMany();
+  const links = await prisma.invoiceSchedule.findMany({ where: { stoppedAt: null } });
   if (!links.length) return [];
 
   const results: InvoiceChargeResult[] = [];
@@ -256,4 +256,28 @@ async function recordInGhl(merchant: MerchantIntegration, row: InvoiceCharge): P
     data: { invoiceId: row.ghlInvoiceId, httpStatus: res.status, response: ok ? undefined : res.body },
   });
   return { ...base, outcome: ok ? 'recorded' : 'charged', detail: ok ? undefined : `GHL HTTP ${res.status}` };
+}
+
+/**
+ * Admin "Retry now": charges a failed (or given-up) invoice straight away instead of waiting for
+ * the next daily try, through the same checks as the hourly run. A charged-but-unrecorded invoice is
+ * only recorded. Never charges a recorded, skipped or in-progress one.
+ */
+export async function retryInvoiceChargeNow(id: string): Promise<InvoiceChargeResult> {
+  const row = await prisma.invoiceCharge.findUnique({ where: { id } });
+  if (!row) return { invoiceId: id, outcome: 'not found' };
+  const base = { invoiceId: row.ghlInvoiceId, invoiceNumber: row.invoiceNumber ?? undefined };
+  const merchant = await prisma.merchantIntegration.findUnique({ where: { id: row.merchantId } });
+  if (!merchant) return { ...base, outcome: 'error', detail: 'location not found' };
+  if (row.status === 'charged') return recordInGhl(merchant, row);
+  if (row.status !== 'failed' && row.status !== 'gave_up') return { ...base, outcome: row.status, detail: 'nothing to retry' };
+  const link = await prisma.invoiceSchedule.findUnique({ where: { ghlScheduleId: row.ghlScheduleId } });
+  if (!link) return { ...base, outcome: 'error', detail: 'schedule link not found' };
+  if (link.stoppedAt) return { ...base, outcome: 'stopped', detail: 'auto-charge is stopped for this schedule' };
+  // Make the retry due now; a given-up invoice gets one more try
+  await prisma.invoiceCharge.update({
+    where: { id },
+    data: { status: 'failed', attempts: Math.min(row.attempts, MAX_ATTEMPTS - 1), lastTriedAt: new Date(0) },
+  });
+  return processInvoice(merchant, link, { _id: row.ghlInvoiceId, invoiceNumber: row.invoiceNumber, amountDue: row.amount, currency: row.currency });
 }

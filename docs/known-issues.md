@@ -166,6 +166,11 @@ So this app does it (`src/lib/invoiceAutoCharge.ts`, run from the hourly cron):
   - Events: `invoice.autocharge`, `invoice.recorded`.
 - The checkout refuses a manual payment of an invoice that is charging, charged or recorded
   (`checkout.refused`).
+- Admin portal → **Recurring invoices** (`/admin/invoices`): every automatic charge with its status
+  and RRN; "Retry now" (failed or gave_up: charges now through the same checks, a given-up invoice
+  gets one more try) and "Mark paid in GHL now" (charged: records only, never charges); linked
+  schedules with "Stop auto-charge" / "Resume" (`InvoiceSchedule.stoppedAt`, nothing deleted).
+  The overview counts failed, given-up, unrecorded and stuck invoice charges under "Needs attention".
 - Schedules whose first invoice was paid before this feature have no link and are never charged.
   Env `INVOICE_AUTOCHARGE=off` stops it.
 - Reconnecting the app (OAuth again, e.g. for a new scope) no longer re-posts the provider config

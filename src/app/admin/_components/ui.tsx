@@ -16,6 +16,14 @@ const TONES: Record<string, string> = {
   error: 'bg-red-50 text-red-700 ring-red-200',
   canceled: 'bg-slate-100 text-slate-600 ring-slate-200',
   expired: 'bg-slate-100 text-slate-600 ring-slate-200',
+  // recurring-invoice charges
+  recorded: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  charged: 'bg-amber-50 text-amber-700 ring-amber-200',
+  charging: 'bg-amber-50 text-amber-700 ring-amber-200',
+  failed: 'bg-red-50 text-red-700 ring-red-200',
+  gave_up: 'bg-red-50 text-red-700 ring-red-200',
+  skipped: 'bg-slate-100 text-slate-600 ring-slate-200',
+  stopped: 'bg-slate-100 text-slate-600 ring-slate-200',
 };
 
 export function Badge({ value }: { value: string | null | undefined }) {

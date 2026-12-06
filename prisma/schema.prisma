@@ -158,6 +158,8 @@ model InvoiceSchedule {
   paymentMethodId     String
   // The invoice whose payment saved the card; only invoices created after this link are charged
   firstInvoiceId      String
+  // Set when an admin stops automatic charging for this schedule ("Stop auto-charge")
+  stoppedAt           DateTime?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }
