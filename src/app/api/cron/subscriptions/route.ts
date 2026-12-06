@@ -6,14 +6,14 @@ import { chargeDueInvoices, type InvoiceChargeResult } from '@/lib/invoiceAutoCh
 import prisma from '@/lib/db';
 
 // Runs daily (vercel.json) and charges every subscription that is due. Vercel sends
-// "Authorization: Bearer <CRON_SECRET>" (?key=<CRON_SECRET> also works, for a manual run);
+// "Authorization: Bearer <CRON_SECRET>" (n8n does the same; a key in the URL is refused);
 // without CRON_SECRET set, the job refuses to run.
 export const maxDuration = 300;
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   const url = new URL(request.url);
-  const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || url.searchParams.get('key');
+  const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!secret || given !== secret) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

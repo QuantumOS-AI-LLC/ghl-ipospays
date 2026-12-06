@@ -52,8 +52,9 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   Three failed attempts mark it `unpaid` (`subscription.updated`). Since the job runs hourly (n8n),
   a failed renewal waits 23 h after its last failed try (`RETRY_GAP_MS`), so the three tries span
   about 3 days. Before 2026-12-06 they ran an hour apart. "Charge renewal now" in the admin skips the wait.
-  Manual test run: `/api/cron/subscriptions?key=<CRON_SECRET>&renewNow=<subscription id>` makes that
-  subscription due now and runs the job (event `cron.renew_now`).
+  Manual test run: `/api/cron/subscriptions?renewNow=<subscription id>` with header
+  `Authorization: Bearer <CRON_SECRET>` makes that subscription due now and runs the job (event
+  `cron.renew_now`). The admin portal's "Charge renewal now" is the easier way.
 - queryUrl also handles `list_payment_methods`, `charge_payment`, `create_subscription`,
   `cancel_subscription`.
 - Interval comes from GHL productDetails, else the GHL price API (`products/prices.readonly`),
@@ -80,7 +81,8 @@ GHL does not bill custom-provider subscriptions; this app does (`src/lib/subscri
   (scopes `invoices.readonly` + `invoices/schedule.readonly`, 4s timeout, fails to "no") and the
   checkout then always saves the card and shows an auto-pay notice instead of the box (no opt-out,
   like subscriptions).
-  `/api/admin/ghl-invoice?locationId=&invoiceId=` (CRON_SECRET) shows GHL's raw invoice + schedule.
+  `/api/admin/ghl-invoice?locationId=&invoiceId=` (Bearer CRON_SECRET), or the MCP tool
+  `get_ghl_invoice`, shows GHL's raw invoice + schedule.
 - Saved cards: one row per (merchant, contact, card token), enforced in code (no unique index, so
   `prisma db push` needs no --accept-data-loss). Before 2026-12-03 the unique index was per card token
   only, so saving the same card for a second contact moved it off the first one.
@@ -176,8 +178,9 @@ So this app does it (`src/lib/invoiceAutoCharge.ts`, run from the hourly cron):
 
 The cleanup run (`reconcilePending`, inside the cron) re-checks PENDING checkouts for 72 h. An
 iPOSpays reply of `{"status":"Expired"}` now marks the transaction FAILED. Abandoned or test
-checkouts can be closed by hand with `/api/admin/close-pending?ids=<id>,<id>&key=<CRON_SECRET>`
-(preview) and `&confirm=1` (marks the still-PENDING ones FAILED, logs `admin.close_pending`).
+checkouts can be closed in the admin portal, or with `/api/admin/close-pending?ids=<id>,<id>` and
+header `Authorization: Bearer <CRON_SECRET>` (preview), adding `&confirm=1` (marks the still-PENDING
+ones FAILED, logs `admin.close_pending`).
 Rows are never deleted.
 
 ## Admin portal (added 2026-12)
@@ -192,12 +195,35 @@ now / stop renewals), saved cards (brand + last 4 only), event log, locations (l
   path `/admin`); only SHA-256 hashes of link and session tokens are stored (`AdminLoginToken`,
   `AdminSession`). Removing an address from `ADMIN_EMAILS` locks it out at once.
 - Every admin action checks the session and is logged (`admin.*` events with the admin's email).
-- The older `?key=<CRON_SECRET>` admin API routes still work (n8n uses the cron route).
+- The `/api/admin/*` and cron routes take CRON_SECRET only as `Authorization: Bearer` (n8n and Vercel
+  cron send it that way). Since 2026-12-07 a `?key=` in the URL is refused: it ended up in browser
+  history and request logs.
 
 ## Troubleshooting log (added 2026-12)
 
 Vercel's free plan keeps runtime logs for about an hour, so payment activity is also written to
 the `PaymentEvent` table (`src/lib/events.ts`, never card data or tokens): checkout starts,
 verify results, iPOSpays webhooks, card saves, charges, GHL webhooks, cron runs and rejected
-queryUrl calls. Read it at `/api/admin/events` with `Authorization: Bearer <CRON_SECRET>`
-(or `?key=`), optionally `?type=charge`, `?sub=<subscription id>`, `?hours=48`, `?limit=200`.
+queryUrl calls. Read it in the admin portal (Event log), through the MCP connector below, or at
+`/api/admin/events` with `Authorization: Bearer <CRON_SECRET>`, optionally `?type=charge`,
+`?sub=<subscription id>`, `?hours=48`, `?limit=200`.
+
+## Admin MCP connector (added 2026-12)
+
+`/api/mcp` is a read-only MCP server, so Claude can read the log and data directly, with no key
+in a URL.
+- **Tools** (`src/lib/mcp/tools.ts`): `overview`, `get_events`, `list_transactions`,
+  `get_transaction`, `list_subscriptions`, `list_invoice_charges`, `list_saved_cards` (brand and
+  last 4 only, never tokens), `list_locations` (presence of tokens only), `get_ghl_invoice`,
+  `get_ghl_provider_config` (keys masked). None of them charge, refund or change anything.
+- **Sign-in:** OAuth 2.1 with PKCE S256 and dynamic client registration (`src/lib/mcp/oauth.ts`).
+  - Discovery: `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`.
+  - Registration accepts only claude.ai / claude.com / localhost callbacks.
+  - The consent page `/admin/connect` needs the normal admin email sign-in (the login now returns to
+    the page you came from, admin paths only).
+  - Tokens: access 1 h, refresh 30 days, rotated. Only SHA-256 hashes are stored (`McpClient`,
+    `McpAuthCode`, `McpToken`).
+  - Every call re-checks ADMIN_EMAILS, so removing an address cuts its connector off at once.
+  - Events: `mcp.connect`, `admin.mcp_approve`.
+- **Setup in Claude:** Settings → Connectors → Add custom connector, URL
+  `https://payment.quantumos.ai/api/mcp`, then sign in and click Allow.
