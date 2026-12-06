@@ -53,12 +53,23 @@ async function loadOverview(now: number) {
       include: { paymentMethod: { select: { cardType: true, last4: true, disabledAt: true } } },
       orderBy: { nextChargeAt: 'asc' }, take: 20,
     }),
+    // Recurring-invoice charges that need a look: declined, given up, charged but not marked
+    // paid in GHL, or stuck mid-charge for over 15 minutes
+    prisma.invoiceCharge.findMany({
+      where: {
+        OR: [
+          { status: { in: ['failed', 'gave_up', 'charged'] } },
+          { status: 'charging', updatedAt: { lte: new Date(now - 15 * 60_000) } },
+        ],
+      },
+      orderBy: { updatedAt: 'desc' }, take: 10,
+    }),
   ]);
 }
 
 export default async function Overview() {
   await requireAdmin();
-  const [day, week, activeSubs, dueSoon, troubled, stuck, recentFailures, deadCards] = await loadOverview(currentTime());
+  const [day, week, activeSubs, dueSoon, troubled, stuck, recentFailures, deadCards, invoiceTrouble] = await loadOverview(currentTime());
 
   return (
     <>
@@ -68,7 +79,7 @@ export default async function Overview() {
         <Stat label="Paid, last 24 h" value={money(day.sum)} sub={`${day.count} payments · ${day.failed} failed`} />
         <Stat label="Paid, last 7 days" value={money(week.sum)} sub={`${week.count} payments · ${week.failed} failed`} />
         <Stat label="Active subscriptions" value={String(activeSubs)} />
-        <Stat label="Needs attention" value={String(troubled.length + stuck.length + deadCards.length)} sub="failed renewals, stuck payments, dead cards" />
+        <Stat label="Needs attention" value={String(troubled.length + stuck.length + deadCards.length + invoiceTrouble.length)} sub="failed renewals or invoice charges, stuck payments, dead cards" />
       </div>
 
       {deadCards.length > 0 && (
@@ -82,6 +93,24 @@ export default async function Overview() {
                   <Td mono>{s.ghlContactId || '—'}</Td>
                   <Td>{money(s.amount, s.currency)}</Td>
                   <Td mono><Link className="text-indigo-600" href={`/admin/subscriptions/${s.id}`}>{s.ghlSubscriptionId}</Link></Td>
+                </tr>
+              ))}
+            </Table>
+          </Card>
+        </div>
+      )}
+
+      {invoiceTrouble.length > 0 && (
+        <div className="mb-6">
+          <Card title="Recurring invoice charges needing attention" right={<Link className="text-xs text-indigo-600" href="/admin/invoices">Recurring invoices</Link>}>
+            <Table head={['When', 'Invoice', 'Amount', 'Status', 'Last error']}>
+              {invoiceTrouble.map((c) => (
+                <tr key={c.id}>
+                  <Td><LocalTime value={c.lastTriedAt ?? c.createdAt} /></Td>
+                  <Td>{c.invoiceNumber ? `#${c.invoiceNumber}` : short(c.ghlInvoiceId)}</Td>
+                  <Td>{money(c.amount, c.currency)}</Td>
+                  <Td><Badge value={c.status} /></Td>
+                  <td className="py-2 pr-4 text-xs text-slate-600">{c.status === 'charging' ? 'Stopped mid-charge: check iPOSpays' : c.lastError?.slice(0, 90) || '—'}</td>
                 </tr>
               ))}
             </Table>
