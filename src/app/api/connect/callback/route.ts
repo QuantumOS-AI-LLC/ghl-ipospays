@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/db';
+import { logEvent } from '@/lib/events';
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -53,12 +54,26 @@ export async function GET(request: Request) {
       },
     });
 
-    // 2. CREATE PUBLIC PROVIDER CONFIG
-    // This registers your provider and makes it appear in Payments > Integrations
+    // 2. CREATE PUBLIC PROVIDER CONFIG (first connect only)
+    // This registers your provider and makes it appear in Payments > Integrations. Posting it again
+    // on a reconnect (e.g. to grant a new scope) replaced GHL's config on 2026-12-02 and stranded the
+    // existing subscriptions ("Config for custom provider not found"), so skip it when one exists.
+    const existing = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/connect?locationId=${ghlLocationId}`, {
+      headers: { Authorization: `Bearer ${access_token}`, Version: '2021-07-28', Accept: 'application/json' },
+    }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) })).catch(() => ({ status: 0, body: null }));
+    const cfg = existing.body as Record<string, unknown> | null;
+    const hasConfig = existing.status === 200 && !!cfg && typeof cfg === 'object' && !!(cfg._id || cfg.createdAt || cfg.live || cfg.test);
+    await logEvent({
+      type: 'ghl.connect', message: hasConfig ? 'Reconnected; existing provider config kept' : `Connected; registering provider config (check: HTTP ${existing.status})`,
+      locationId: ghlLocationId,
+    });
+    if (hasConfig) {
+      return NextResponse.redirect(`${process.env.NEXT_PUBLIC_APP_URL}/settings?locationId=${ghlLocationId}`);
+    }
     console.log(`Registering public provider config for location: ${ghlLocationId}...`);
-    
+
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://your-domain.com';
-    
+
     const configResponse = await fetch(`https://services.leadconnectorhq.com/payments/custom-provider/provider?locationId=${ghlLocationId}`, {
       method: 'POST',
       headers: {

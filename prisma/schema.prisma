@@ -43,6 +43,8 @@ model Transaction {
   productDetails      Json?
   subscriptionId      String?
   subscription        Subscription? @relation(fields: [subscriptionId], references: [id])
+  // GHL recurring-invoice schedule, set when the invoice paid here has Customer Card auto-pay
+  ghlScheduleId       String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -143,4 +145,44 @@ model AdminSession {
   lastSeenAt          DateTime @default(now())
 
   @@index([email])
+}
+
+// A GHL recurring-invoice schedule with "Customer Card" auto-pay whose invoice was paid here, and
+// the card saved from that payment. GHL never charges custom providers for these invoices, so the
+// hourly run charges later invoices of the schedule with this card (src/lib/invoiceAutoCharge.ts).
+model InvoiceSchedule {
+  id                  String   @id @default(uuid())
+  merchantId          String
+  ghlScheduleId       String   @unique
+  ghlContactId        String
+  paymentMethodId     String
+  // The invoice whose payment saved the card; only invoices created after this link are charged
+  firstInvoiceId      String
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+// One automatic charge of one GHL invoice. The unique invoice id means an invoice is never charged
+// twice. status: charging | charged (paid, not yet recorded in GHL) | recorded | failed | gave_up | skipped
+model InvoiceCharge {
+  id                  String   @id @default(uuid())
+  merchantId          String
+  ghlInvoiceId        String   @unique
+  ghlScheduleId       String
+  ghlContactId        String
+  invoiceNumber       String?
+  paymentMethodId     String
+  amount              Float
+  currency            String   @default("USD")
+  status              String
+  attempts            Int      @default(0)
+  lastTriedAt         DateTime?
+  lastError           String?
+  transactionId       String?
+  iposRrn             String?
+  recordedAt          DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([status])
 }

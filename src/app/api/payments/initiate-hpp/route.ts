@@ -19,6 +19,21 @@ export async function POST(request: Request) {
     // An invoice payment GHL opened without a transaction id can't be recorded by GHL: on
     // 2026-12-05 the card was charged, GHL answered 422 and the invoice stayed unpaid, so the
     // customer paid twice. Don't take the card; a reload gets a fresh request from GHL.
+    // Invoices our hourly run is charging (or has charged) with the saved card: don't take a second payment
+    if (body.invoiceId && body.mode !== 'setup') {
+      const auto = await prisma.invoiceCharge.findUnique({ where: { ghlInvoiceId: String(body.invoiceId) } });
+      if (auto && ['charging', 'charged', 'recorded'].includes(auto.status)) {
+        await logEvent({
+          type: 'checkout.refused', ok: false,
+          message: `invoice ${body.invoiceId}: already ${auto.status} automatically with the saved card`,
+          locationId, data: { invoiceId: body.invoiceId, invoiceChargeId: auto.id },
+        });
+        return NextResponse.json(
+          { error: 'This invoice has already been paid automatically with your saved card. You have not been charged again.' },
+          { status: 409 },
+        );
+      }
+    }
     if (!transactionId && body.invoiceId && body.mode !== 'setup') {
       await logEvent({
         type: 'checkout.refused', ok: false,
@@ -80,11 +95,15 @@ export async function POST(request: Request) {
     // Invoices from a recurring schedule with auto-pay on "Customer Card" always save the card
     // (like subscriptions; the checkout tells the customer and there is no opt-out). Other
     // one-time payments save it only if the customer ticks the box (saveCard true).
-    let autoPay: { autoPay: boolean; reason: string } = { autoPay: false, reason: 'not checked' };
+    let autoPay: { autoPay: boolean; reason: string; scheduleId?: string } = { autoPay: false, reason: 'not checked' };
     if (!isSubscription && body.contact?.id && body.invoiceId && merchant) {
       autoPay = await ghlService.invoiceAutoPay(merchant.id, locationId, body.invoiceId);
     }
     const saveCard = !!body.contact?.id && (autoPay.autoPay || body.saveCard === true);
+    // Remember the schedule: once the card is saved, later invoices of it are charged automatically
+    if (autoPay.autoPay && autoPay.scheduleId) {
+      await prisma.transaction.update({ where: { id: tx.id }, data: { ghlScheduleId: autoPay.scheduleId } });
+    }
 
     // 3. Initiate HPP
     const hppResponse = await ipospays.getHostedPaymentPage({
