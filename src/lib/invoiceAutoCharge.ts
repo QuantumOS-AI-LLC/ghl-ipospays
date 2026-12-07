@@ -63,7 +63,7 @@ export async function linkInvoiceSchedule(opts: {
 /** Runs from the hourly cron. Never throws; returns one line per invoice it looked at. */
 export async function chargeDueInvoices(): Promise<InvoiceChargeResult[]> {
   if ((process.env.INVOICE_AUTOCHARGE || '').toLowerCase() === 'off') return [];
-  const links = await prisma.invoiceSchedule.findMany({ where: { stoppedAt: null } });
+  const links = await prisma.invoiceSchedule.findMany({ where: { stoppedAt: null, endedAt: null } });
   if (!links.length) return [];
 
   const results: InvoiceChargeResult[] = [];
@@ -72,17 +72,29 @@ export async function chargeDueInvoices(): Promise<InvoiceChargeResult[]> {
     const merchant = await prisma.merchantIntegration.findUnique({ where: { id: merchantId } });
     if (!merchant) continue;
     try {
-      const schedules = await listSchedules(merchant);
+      const { schedules, complete } = await listSchedules(merchant);
       for (const link of links.filter((l) => l.merchantId === merchantId)) {
         const sched = schedules.get(link.ghlScheduleId);
-        if (!sched) continue; // deleted in GHL, or not listed this time
+        if (!sched) {
+          // Only a full listing proves it's gone (deleted in GHL); otherwise check again next run
+          if (complete) await endLink(merchant, link, 'deleted in GHL');
+          continue;
+        }
         const ap = sched.autoPayment;
-        if (ap?.enable !== true || ap?.type !== 'customer_card') continue; // auto-pay turned off in GHL
-        for (const inv of Array.isArray(sched.invoices) ? sched.invoices : []) {
-          if (!isCandidate(inv, link)) continue;
-          results.push(await processInvoice(merchant, link, inv).catch((err) => ({
-            invoiceId: String(inv._id), outcome: 'error', detail: String(err?.message || err),
-          })));
+        const autoPay = ap?.enable === true && ap?.type === 'customer_card';
+        if (autoPay) {
+          for (const inv of Array.isArray(sched.invoices) ? sched.invoices : []) {
+            if (!isCandidate(inv, link)) continue;
+            results.push(await processInvoice(merchant, link, inv).catch((err) => ({
+              invoiceId: String(inv._id), outcome: 'error', detail: String(err?.message || err),
+            })));
+          }
+        }
+        // GHL creates no more invoices for a cancelled or completed schedule. End the link once no
+        // invoice of it is still waiting (a completed schedule's last invoice may still be unpaid,
+        // or a declined charge may still be retrying).
+        if (['cancelled', 'completed'].includes(String(sched.status)) && !(await stillWaiting(link, sched))) {
+          await endLink(merchant, link, `${sched.status} in GHL`);
         }
       }
       // Paid but not yet recorded in GHL (e.g. GHL was down): retry the recording only
@@ -99,6 +111,30 @@ export async function chargeDueInvoices(): Promise<InvoiceChargeResult[]> {
   return results;
 }
 
+/** True while an invoice of the schedule may still be charged (unpaid and not finished with). */
+async function stillWaiting(link: InvoiceSchedule, sched: any) {
+  const unpaid = (Array.isArray(sched.invoices) ? sched.invoices : []).filter((inv: any) => isCandidate(inv, link));
+  if (!unpaid.length) return false;
+  const finished = await prisma.invoiceCharge.count({
+    where: { ghlInvoiceId: { in: unpaid.map((inv: any) => String(inv._id)) }, status: { in: ['recorded', 'skipped', 'gave_up'] } },
+  });
+  return finished < unpaid.length;
+}
+
+async function endLink(merchant: MerchantIntegration, link: InvoiceSchedule, reason: string) {
+  const done = await prisma.invoiceSchedule.updateMany({
+    where: { id: link.id, endedAt: null },
+    data: { endedAt: new Date(), endedReason: reason },
+  });
+  if (!done.count) return;
+  await logEvent({
+    type: 'invoice.link_ended',
+    message: `Recurring schedule ${link.ghlScheduleId} ${reason}; no more automatic charges for it`,
+    locationId: merchant.ghlLocationId,
+    data: { scheduleId: link.ghlScheduleId, contactId: link.ghlContactId, reason },
+  });
+}
+
 async function listSchedules(merchant: MerchantIntegration) {
   const alt = `altId=${encodeURIComponent(merchant.ghlLocationId)}&altType=location`;
   const out = new Map<string, any>();
@@ -108,9 +144,11 @@ async function listSchedules(merchant: MerchantIntegration) {
     const body: any = res.body;
     const list: any[] = body?.schedules ?? [];
     for (const s of list) if (s?._id) out.set(String(s._id), s);
-    if (list.length < 100 || out.size >= Number(body?.total ?? 0)) break;
+    if (list.length < 100 || out.size >= Number(body?.total ?? 0)) {
+      return { schedules: out, complete: true };
+    }
   }
-  return out;
+  return { schedules: out, complete: false };
 }
 
 function isCandidate(inv: any, link: InvoiceSchedule) {
