@@ -171,7 +171,8 @@ So this app does it (`src/lib/invoiceAutoCharge.ts`, run from the hourly cron):
 - Admin portal → **Recurring invoices** (`/admin/invoices`): every automatic charge with its status
   and RRN; "Retry now" (failed or gave_up: charges now through the same checks, a given-up invoice
   gets one more try) and "Mark paid in GHL now" (charged: records only, never charges); linked
-  schedules with "Stop auto-charge" / "Resume" (`InvoiceSchedule.stoppedAt`, nothing deleted).
+  schedules with their first invoice's manual payment (amount, date, RRN) and "Stop auto-charge" /
+  "Resume" (`InvoiceSchedule.stoppedAt`, nothing deleted).
   The overview counts failed, given-up, unrecorded and stuck invoice charges under "Needs attention".
 - Schedules whose first invoice was paid before this feature have no link and are never charged.
   Env `INVOICE_AUTOCHARGE=off` stops it.
@@ -220,7 +221,8 @@ in a URL.
 - **Tools** (`src/lib/mcp/tools.ts`): `overview`, `get_events`, `list_transactions`,
   `get_transaction`, `list_subscriptions`, `list_invoice_charges`, `list_saved_cards` (brand and
   last 4 only, never tokens), `list_locations` (presence of tokens only), `get_ghl_invoice`,
-  `get_ghl_provider_config` (keys masked). None of them charge, refund or change anything.
+  `get_ghl_provider_config` (keys masked). `get_ghl_invoice` finds the location from the app's own
+  records of the invoice when none is given (several locations are connected). None of them charge, refund or change anything.
 - **Sign-in:** OAuth 2.1 with PKCE S256 and dynamic client registration (`src/lib/mcp/oauth.ts`).
   - Discovery: `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`.
   - Registration accepts only claude.ai / claude.com / localhost callbacks.

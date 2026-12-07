@@ -27,11 +27,27 @@ const CARD_FIELDS = {
   createdAt: true, updatedAt: true, merchant: { select: { ghlLocationId: true } },
 } as const;
 
-async function merchantFor(locationId: unknown) {
+/**
+ * The location to ask GHL with. Given explicitly, or found from our own records of the invoice
+ * (an automatic charge, a linked schedule, or a payment), or the only connected location.
+ */
+async function merchantFor(locationId: unknown, invoiceId?: string) {
   const id = str(locationId);
   if (id) return prisma.merchantIntegration.findUnique({ where: { ghlLocationId: id } });
+  if (invoiceId) {
+    const known =
+      (await prisma.invoiceCharge.findUnique({ where: { ghlInvoiceId: invoiceId }, select: { merchantId: true } }))?.merchantId ??
+      (await prisma.invoiceSchedule.findFirst({ where: { firstInvoiceId: invoiceId }, select: { merchantId: true } }))?.merchantId ??
+      (await prisma.transaction.findFirst({ where: { ghlInvoiceId: invoiceId }, select: { merchantId: true } }))?.merchantId;
+    if (known) return prisma.merchantIntegration.findUnique({ where: { id: known } });
+  }
   const all = await prisma.merchantIntegration.findMany({ take: 2 });
   return all.length === 1 ? all[0] : null; // only one location: no need to name it
+}
+
+async function locationHint() {
+  const all = await prisma.merchantIntegration.findMany({ select: { ghlLocationId: true }, take: 20 });
+  return { error: 'Which location? Pass locationId', locations: all.map((m) => m.ghlLocationId) };
 }
 
 function mask(v: any): any {
@@ -234,16 +250,16 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'get_ghl_invoice',
-    description: "What GHL itself returns for an invoice, and the recurring schedule that created it (autoPayment, rrule, its invoices). locationId may be omitted when only one location is connected.",
+    description: "What GHL itself returns for an invoice, and the recurring schedule that created it (autoPayment, rrule, its invoices). locationId may be omitted: it is found from the app's records of the invoice.",
     inputSchema: {
       type: 'object',
       properties: { invoiceId: { type: 'string' }, locationId: { type: 'string' } },
       required: ['invoiceId'],
     },
     run: async (a) => {
-      const merchant = await merchantFor(a.locationId);
-      if (!merchant) return { error: 'Unknown location: pass locationId' };
       const invoiceId = str(a.invoiceId) || '';
+      const merchant = await merchantFor(a.locationId, invoiceId);
+      if (!merchant) return locationHint();
       const alt = `altId=${encodeURIComponent(merchant.ghlLocationId)}&altType=location`;
       const invoice = await ghlService.apiRaw(merchant.id, `/invoices/${encodeURIComponent(invoiceId)}?${alt}`);
       const body: any = invoice.body;
@@ -261,7 +277,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: { locationId: { type: 'string' } } },
     run: async (a) => {
       const merchant = await merchantFor(a.locationId);
-      if (!merchant) return { error: 'Unknown location: pass locationId' };
+      if (!merchant) return locationHint();
       const res = await ghlService.apiRaw(merchant.id, `/payments/custom-provider/connect?locationId=${encodeURIComponent(merchant.ghlLocationId)}`);
       return { locationId: merchant.ghlLocationId, status: res.status, config: mask(res.body) };
     },
