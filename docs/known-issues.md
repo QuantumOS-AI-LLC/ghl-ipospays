@@ -174,6 +174,13 @@ So this app does it (`src/lib/invoiceAutoCharge.ts`, run from the hourly cron):
   schedules with their first invoice's manual payment (amount, date, RRN) and "Stop auto-charge" /
   "Resume" (`InvoiceSchedule.stoppedAt`, nothing deleted).
   The overview counts failed, given-up, unrecorded and stuck invoice charges under "Needs attention".
+- GHL sends nothing when a schedule is ended. The hourly run reads the schedule's status instead.
+  - When it is `cancelled` or `completed` and none of its invoices is still waiting to be charged, the
+    link gets `endedAt` / `endedReason` (event `invoice.link_ended`) and is no longer checked.
+  - A completed schedule's last invoice is charged first: GHL marks the schedule completed as soon as
+    it creates the last invoice.
+  - A schedule missing from a full listing counts as deleted in GHL.
+  - The admin shows such links as "ended".
 - Schedules whose first invoice was paid before this feature have no link and are never charged.
   Env `INVOICE_AUTOCHARGE=off` stops it.
 - Reconnecting the app (OAuth again, e.g. for a new scope) no longer re-posts the provider config

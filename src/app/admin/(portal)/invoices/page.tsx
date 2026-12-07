@@ -122,7 +122,10 @@ export default async function RecurringInvoices({ searchParams }: { searchParams
           {links.map((l) => (
             <tr key={l.id}>
               <Td><LocalTime value={l.createdAt} /></Td>
-              <Td><Badge value={l.stoppedAt ? 'stopped' : 'active'} /></Td>
+              <Td>
+                <Badge value={l.endedAt ? 'ended' : l.stoppedAt ? 'stopped' : 'active'} />
+                {l.endedAt && <div className="text-xs text-slate-500 mt-1">{l.endedReason}, <LocalTime value={l.endedAt} /></div>}
+              </Td>
               <Td>
                 {(() => {
                   const first = firstPayments.get(l.firstInvoiceId);
@@ -138,7 +141,7 @@ export default async function RecurringInvoices({ searchParams }: { searchParams
               <Td mono>{l.ghlContactId}</Td>
               <Td mono><Link className="text-indigo-600" href={`/admin/invoices?q=${encodeURIComponent(l.ghlScheduleId)}`}>{l.ghlScheduleId}</Link></Td>
               <Td>
-                <form action={toggleInvoiceScheduleAction}>
+                {!l.endedAt && <form action={toggleInvoiceScheduleAction}>
                   <input type="hidden" name="invoiceScheduleId" value={l.id} />
                   {l.stoppedAt ? (
                     <ConfirmButton message="Resume automatic charging for this recurring invoice? Unpaid invoices created after the link will be charged on the next run.">
@@ -149,7 +152,7 @@ export default async function RecurringInvoices({ searchParams }: { searchParams
                       Stop auto-charge
                     </ConfirmButton>
                   )}
-                </form>
+                </form>}
               </Td>
             </tr>
           ))}

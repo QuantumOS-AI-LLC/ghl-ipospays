@@ -160,6 +160,10 @@ model InvoiceSchedule {
   firstInvoiceId      String
   // Set when an admin stops automatic charging for this schedule ("Stop auto-charge")
   stoppedAt           DateTime?
+  // Set by the hourly run when GHL has cancelled, completed or deleted the schedule and none of its
+  // invoices is still waiting to be charged: nothing more will come, the run stops checking it
+  endedAt             DateTime?
+  endedReason         String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }

@@ -24,6 +24,7 @@ const TONES: Record<string, string> = {
   gave_up: 'bg-red-50 text-red-700 ring-red-200',
   skipped: 'bg-slate-100 text-slate-600 ring-slate-200',
   stopped: 'bg-slate-100 text-slate-600 ring-slate-200',
+  ended: 'bg-slate-100 text-slate-600 ring-slate-200',
 };
 
 export function Badge({ value }: { value: string | null | undefined }) {
