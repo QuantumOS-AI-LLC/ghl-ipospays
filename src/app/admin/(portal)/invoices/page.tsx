@@ -35,6 +35,14 @@ export default async function RecurringInvoices({ searchParams }: { searchParams
     const c = cards.get(id);
     return c ? `${c.cardType ?? 'Card'} ****${c.last4 ?? '????'}${c.disabledAt ? ' (rejected)' : ''}` : '—';
   };
+  // The first invoice of each schedule, paid by hand on the checkout (its payment linked the card)
+  const firstPayments = new Map(
+    (await prisma.transaction.findMany({
+      where: { ghlInvoiceId: { in: links.map((l) => l.firstInvoiceId) }, status: 'SUCCESS' },
+      select: { id: true, ghlInvoiceId: true, amount: true, currency: true, createdAt: true, iposRrn: true },
+      orderBy: { createdAt: 'asc' },
+    })).map((t) => [t.ghlInvoiceId, t]),
+  );
   const chargedCounts = new Map(
     (await prisma.invoiceCharge.groupBy({ by: ['ghlScheduleId'], where: { status: { in: ['recorded', 'charged'] } }, _count: true }))
       .map((g) => [g.ghlScheduleId, g._count]),
@@ -110,11 +118,21 @@ export default async function RecurringInvoices({ searchParams }: { searchParams
         <p className="text-xs text-slate-500 mb-3">
           Schedules whose first invoice was paid here with Customer Card auto-pay. Only invoices GHL creates after the link are charged.
         </p>
-        <Table head={['Linked', 'Status', 'Card', 'Charged', 'Contact', 'GHL schedule', '']} empty={!links.length}>
+        <Table head={['Linked', 'Status', 'First invoice (paid by hand)', 'Card', 'Auto-charged', 'Contact', 'GHL schedule', '']} empty={!links.length}>
           {links.map((l) => (
             <tr key={l.id}>
               <Td><LocalTime value={l.createdAt} /></Td>
               <Td><Badge value={l.stoppedAt ? 'stopped' : 'active'} /></Td>
+              <Td>
+                {(() => {
+                  const first = firstPayments.get(l.firstInvoiceId);
+                  return first ? (
+                    <Link className="text-indigo-600" href={`/admin/transactions/${first.id}`}>
+                      {money(first.amount, first.currency)} · <LocalTime value={first.createdAt} />{first.iposRrn ? ` · RRN ${first.iposRrn}` : ''}
+                    </Link>
+                  ) : <span className="font-mono text-xs">{short(l.firstInvoiceId)}</span>;
+                })()}
+              </Td>
               <Td>{cardLabel(l.paymentMethodId)}</Td>
               <Td>{chargedCounts.get(l.ghlScheduleId) ?? 0}</Td>
               <Td mono>{l.ghlContactId}</Td>
